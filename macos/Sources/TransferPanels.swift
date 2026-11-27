@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
-import QuickLookThumbnailing
+import AVFoundation
+import ImageIO
 
 struct FileThumbnail: View {
     let transfer: Transfer
@@ -37,18 +38,37 @@ struct FileThumbnail: View {
 
     private func loadThumbnail() async {
         image = nil
-        guard let path = transfer.localPath, FileManager.default.fileExists(atPath: path) else { return }
+        guard let path = transfer.localPath else { return }
+        guard FileManager.default.fileExists(atPath: path) else { return }
         let url = URL(fileURLWithPath: path)
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size * 2, height: size * 2), scale: 2, representationTypes: .all)
-        let thumbnail: CGImage? = await withCheckedContinuation { continuation in
-            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
-                continuation.resume(returning: representation?.cgImage)
-            }
-        }
+        let thumbnail = await Task.detached(priority: .utility) { Self.generateThumbnail(url: url, size: size) }.value
         guard let thumbnail, !Task.isCancelled else { return }
         await MainActor.run {
             image = NSImage(cgImage: thumbnail, size: NSSize(width: size, height: size))
         }
+    }
+
+    private nonisolated static func generateThumbnail(url: URL, size: CGFloat) -> CGImage? {
+        let ext = url.pathExtension.lowercased()
+        let pixelSize = max(128, size * 2)
+        if ["jpg", "jpeg", "png", "gif", "heic", "webp", "tif", "tiff", "bmp"].contains(ext) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixelSize
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        if ["mov", "mp4", "m4v", "avi", "mkv", "webm"].contains(ext) {
+            let generator = AVAssetImageGenerator(asset: AVAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: pixelSize, height: pixelSize)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            return try? generator.copyCGImage(at: .zero, actualTime: nil)
+        }
+        return nil
     }
 }
 
