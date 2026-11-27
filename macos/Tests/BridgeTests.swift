@@ -29,6 +29,20 @@ struct BridgeTests {
         try require(Route(stage:"disconnected",route:"lan").label=="Нет соединения","stale route displayed")
         print("PASS: exact Int64 file counters, UTF-8 lengths, truthful route stages")
 
+        let historyJSON=#"[{"file_id":"550e8400-e29b-41d4-a716-446655440001","peer_id":"peer","name":"older","size":40,"progress":40,"sha256":"","direction":"in","status":"stored","path":"/tmp/older","time":"2026-11-04T10:00:00Z","completed_at":"2026-11-04T10:01:00Z"},{"file_id":"550e8400-e29b-41d4-a716-446655440002","peer_id":"peer","name":"newer","size":60,"progress":30,"sha256":"","direction":"in","status":"receiving","path":"/tmp/newer","time":"2026-11-04T11:00:00Z"}]"#
+        let history=try JSONDecoder().decode([Transfer].self,from:Data(historyJSON.utf8))
+        try require(Display.latestFirst(history).map(\.name)==["newer","older"],"latest transfers are not first")
+        try require(Display.dateTime(history[0].completedAt!).isEmpty==false,"received completion date is not displayed")
+        let batch=TransferBatchSummary(history)
+        try require(batch.count==2 && batch.size==100 && batch.progress==70 && abs(batch.fraction-0.7)<0.0001,"aggregate batch progress is incorrect")
+        print("PASS: newest-first files, received completion timestamp, aggregate multi-file progress")
+        let relayAddress="/dns4/relay.example/tcp/4001/p2p/12D3KooWExample"
+        try require(RelayShare.address(from:RelayShare.message(relayAddress))==relayAddress,"relay share roundtrip")
+        try require(RelayShare.address(from:"Fuse relay v1\nhttps://phishing.example")==nil,"invalid relay share accepted")
+        let mutation=try JSONDecoder().decode(RelayMutation.self,from:Data(#"{"address":"relay","relays":["relay"],"restart_required":true}"#.utf8))
+        try require(mutation.restartRequired && mutation.relays==["relay"],"relay mutation decoding")
+        print("PASS: relay sharing format and restart-required mutation decoding")
+
         let dir=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("p2pm-swift-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:dir) }

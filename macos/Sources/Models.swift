@@ -58,6 +58,24 @@ struct NodeConfig: Decodable {
     let allowPrivate: Bool
     enum CodingKeys: String, CodingKey { case smartRouting = "smart_routing", allowPrivate = "allow_private_addresses" }
 }
+struct RelayEntry: Decodable { let address: String }
+struct RelayMutation: Decodable {
+    let address: String
+    let relays: [String]
+    let restartRequired: Bool
+    enum CodingKeys: String, CodingKey { case address, relays, restartRequired = "restart_required" }
+}
+enum RelayShare {
+    static let marker = "Fuse relay v1"
+    static func message(_ address: String) -> String {
+        "\(marker)\n\(address)\nЭто публичный адрес подключения, без SSH-пароля и приватного ключа."
+    }
+    static func address(from text: String) -> String? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard lines.count >= 2, lines[0] == marker, lines[1].hasPrefix("/"), lines[1].contains("/p2p/"), !lines[1].contains(" ") else { return nil }
+        return lines[1]
+    }
+}
 struct PeerIdentity: Decodable {
     let peerID: String
     enum CodingKeys: String, CodingKey { case peerID = "peer_id" }
@@ -111,6 +129,7 @@ struct Transfer: Decodable, Identifiable, Equatable {
     let status: String
     let path: String
     let time: String
+    let completedAt: String?
     let route: String?
     let error: String?
     let transferred: Int64?
@@ -125,6 +144,11 @@ struct Transfer: Decodable, Identifiable, Equatable {
     var liveProgress: Int64 { max(progress, min(size, transferred ?? progress)) }
     var liveFraction: Double { size > 0 ? min(1, max(0, Double(liveProgress) / Double(size))) : (finished ? 1 : 0) }
     var speed: String { Display.rate(bytesPerSecond ?? 0) }
+    var eventTimeLabel: String {
+        if !finished { return "Добавлено" }
+        if completedAt == nil { return "Старая запись · время начала" }
+        return outgoing ? "Доставлено" : "Принято"
+    }
     var statusLabel: String {
         switch status {
         case "queued", "waiting": return "В очереди"
@@ -144,11 +168,47 @@ struct Transfer: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case fileID = "file_id", peerID = "peer_id"
         case name, size, progress, sha256, direction, status, path, time, route, error, transferred
+        case completedAt = "completed_at"
         case bytesPerSecond = "bytes_per_second", exportPath = "export_path", exportError = "export_error"
     }
 }
 
+struct TransferBatchSummary {
+    let count: Int
+    let size: Int64
+    let progress: Int64
+    var fraction: Double { size > 0 ? min(1, max(0, Double(progress) / Double(size))) : 1 }
+    init(_ transfers: [Transfer], staged: [StagedFile] = []) {
+        count = transfers.count + staged.count
+        size = transfers.reduce(0) { $0 + $1.size } + staged.reduce(0) { $0 + $1.size }
+        progress = transfers.reduce(0) { $0 + ($1.finished ? $1.size : $1.liveProgress) }
+    }
+}
+
 enum Display {
+    static func latestFirst(_ transfers: [Transfer]) -> [Transfer] {
+        transfers.sorted { lhs, rhs in
+            let left = lhs.completedAt ?? lhs.time
+            let right = rhs.completedAt ?? rhs.time
+            if let leftDate = dateValue(left), let rightDate = dateValue(right), leftDate != rightDate {
+                return leftDate > rightDate
+            }
+            return left == right ? lhs.id > rhs.id : left > right
+        }
+    }
+    static func dateValue(_ raw: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return iso.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+    }
+    static func dateTime(_ raw: String) -> String {
+        guard let date = dateValue(raw) else { return "" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
     static func rate(_ value: Double) -> String {
         guard value.isFinite, value > 0 else { return "0 КБ/с" }
         return bytes(Int64(min(value, Double(Int64.max / 2)))) + "/с"

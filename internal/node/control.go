@@ -11,14 +11,16 @@ import (
 )
 
 type Params struct {
-	Name    string             `json:"name,omitempty"`
-	Path    string             `json:"path,omitempty"`
-	Paths   []string           `json:"paths,omitempty"`
-	IDs     []string           `json:"file_ids,omitempty"`
-	Peer    string             `json:"peer_id,omitempty"`
-	Message *messaging.Message `json:"message,omitempty"`
-	ID      string             `json:"message_id,omitempty"`
-	Limit   int                `json:"limit,omitempty"`
+	Name      string             `json:"name,omitempty"`
+	Path      string             `json:"path,omitempty"`
+	Address   string             `json:"address,omitempty"`
+	Bootstrap bool               `json:"bootstrap,omitempty"`
+	Paths     []string           `json:"paths,omitempty"`
+	IDs       []string           `json:"file_ids,omitempty"`
+	Peer      string             `json:"peer_id,omitempty"`
+	Message   *messaging.Message `json:"message,omitempty"`
+	ID        string             `json:"message_id,omitempty"`
+	Limit     int                `json:"limit,omitempty"`
 }
 
 func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) error) error {
@@ -60,6 +62,23 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
+	case "relays":
+		rows, e := n.Relays()
+		if e != nil {
+			return e
+		}
+		for _, address := range rows {
+			if e = emit(map[string]string{"address": address}); e != nil {
+				return e
+			}
+		}
+		return nil
+	case "relay-add", "relay-remove":
+		rows, e := n.UpdateRelay(p.Address, req.Method == "relay-remove", p.Bootstrap)
+		if e != nil {
+			return e
+		}
+		return emit(map[string]any{"address": p.Address, "relays": rows, "restart_required": true})
 	case "download-dir":
 		if p.Path != "" {
 			if e := n.SetDownloadDir(p.Path); e != nil {

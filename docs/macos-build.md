@@ -15,7 +15,7 @@ open "dist/macos-0.4.1-arm64/Fuse.app"
 
 `SDK` выбирает установленный macOS SDK. `ARCH=x86_64` выбирает Intel-цель; её запуск не подтверждён. `GOPATH` и `GOCACHE` можно задать снаружи, иначе используются локальные `.cache/gopath` и `.cache/go-build`. Swift module cache и временные инструменты находятся в `.build`. Эти каталоги, `.app` и `dist` исключены из Git.
 
-Результат — `dist/macos-0.4.1-arm64/Fuse.app`. Внутри `Contents/Helpers/messenger` находится общее ядро. Техническое имя GUI executable остаётся `P2PMessenger`, bundle ID — `app.p2pmessenger.macos`: видимое имя Fuse не меняет идентичность установленного клиента.
+Результат — `dist/macos-0.4.1-arm64/Fuse.app`. Внутри `Contents/Helpers/messenger` находится общее ядро. `Contents/Resources/relay-provision` содержит Linux x86_64 bootstrap-node, unit и интерактивный SSH-сценарий; он используется только по явной команде пользователя в Terminal. Техническое имя GUI executable остаётся `P2PMessenger`, bundle ID — `app.p2pmessenger.macos`: видимое имя Fuse не меняет идентичность установленного клиента.
 
 ## Сеть и профиль
 
@@ -46,7 +46,7 @@ scripts/test-macos-ui.sh
 P2PM_BATCH_TEST=1 go test ./internal/node -run TestThousandFileQueue -v -timeout=10m
 ```
 
-Используйте Go 1.27.3 из PATH либо `.tools/go/bin/go`. Swift-проверки выполняются без GUI и пользовательского профиля: конкурентные pipes, буквальные аргументы, JSONL и неопределённый исход доставки, Int64, потоковое сохранение, перечисление 1010 путей и сохранение UUID/паузы. Обычные Go-тесты используют отдельные локальные узлы и включают 2.1/2.0, файловые границы, подтверждения, восстановление и безопасность Unix IPC.
+Используйте Go 1.27.3 из PATH либо `.tools/go/bin/go`. Swift-проверки выполняются без GUI и пользовательского профиля: конкурентные pipes, буквальные аргументы, JSONL и неопределённый исход доставки, Int64, сортировка/даты файлов, общий прогресс, формат relay, потоковое сохранение, перечисление 1010 путей и сохранение UUID/паузы. Обычные Go-тесты используют отдельные локальные узлы и включают 2.1/2.0, файловые границы, подтверждения, восстановление и безопасность Unix IPC.
 
 Пробный запуск настоящей `.app` с временным профилем и локальным bootstrap (пользовательские серверы и профиль не используются):
 
@@ -71,4 +71,4 @@ python3 scripts/acceptance-macos.py --mode relay --network-config .local/network
 
 По умолчанию используется ad-hoc подпись; `codesign --verify --deep --strict` проверяется сборочным скриптом. `SIGN_IDENTITY` позволяет выбрать имеющуюся identity, но Developer ID/notarization и распространение требуют отдельного процесса. Не отключайте Gatekeeper или firewall. Сборка несандбоксированная; Mac App Store и security-scoped bookmarks не реализованы.
 
-Проверки текущего переноса и ограничения — в [RUNLOG](../RUNLOG.md#run-macos-import-20261118), изменения общего ядра — в [macOS core changes](macos-core-changes.md). Новые требования кликабельных ссылок, копирования, прокрутки, сортировки и relay остаются в [общем бэклоге](backlog.md). Перенос существующей оболочки сам по себе их не закрывает. Готовые сборки и GitHub Releases не публикуются.
+Проверки текущего переноса и ограничения — в [RUNLOG](../RUNLOG.md#run-macos-import-20261118), изменения общего ядра — в [macOS core changes](macos-core-changes.md). Оставшиеся требования кликабельных ссылок, копирования, прокрутки и межплатформенные relay/UI-проверки находятся в [общем бэклоге](backlog.md). Готовые сборки и GitHub Releases не публикуются.

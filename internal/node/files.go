@@ -35,6 +35,7 @@ type FileRecord struct {
 	Status      string  `json:"status"`
 	Path        string  `json:"path"`
 	Time        string  `json:"time"`
+	CompletedAt string  `json:"completed_at,omitempty"`
 	Progress    int64   `json:"progress"`
 	Route       string  `json:"route,omitempty"`
 	Error       string  `json:"error,omitempty"`
@@ -219,6 +220,9 @@ func (n *Node) receiveFileOperation(s network.Stream, q fileRequest) {
 			}
 		}
 		r.Status = "stored"
+		if r.CompletedAt == "" {
+			r.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
 		r.HashState = nil
 		if n.saveFileRecord(r) != nil {
 			respond("STORAGE_ERROR", r.Progress)

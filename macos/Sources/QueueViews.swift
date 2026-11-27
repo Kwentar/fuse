@@ -11,7 +11,16 @@ struct QueueView: View {
     @State private var busy = false
     @State private var showIssues = false
     private var records: [Transfer] {
-        model.transfers.filter { (peer == nil || $0.peerID == peer) && (filter == "all" || !$0.finished || !($0.exportError ?? "").isEmpty) }
+        Display.latestFirst(model.transfers.filter { (peer == nil || $0.peerID == peer) && (filter == "all" || !$0.finished || !($0.exportError ?? "").isEmpty) })
+    }
+    private var batchTransfers: [Transfer] {
+        let candidates = model.transfers.filter { peer == nil || $0.peerID == peer }
+        return candidates.filter { transfer in
+            if !transfer.finished { return true }
+            let firstPending = candidates.filter { $0.peerID == transfer.peerID && !$0.finished }.map(\.time).min()
+            guard let started = model.batchStarted[transfer.peerID] ?? firstPending else { return false }
+            return transfer.time >= started
+        }
     }
     private var staged: [StagedFile] {
         let submitted = Set(model.transfers.map(\.fileID))
@@ -20,6 +29,21 @@ struct QueueView: View {
     var body: some View {
         VStack(spacing: 0) {
             queueHeader
+            let batch = TransferBatchSummary(batchTransfers, staged: staged)
+            if batch.count > 1 && (batchTransfers.contains { !$0.finished } || !staged.isEmpty) {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Общий прогресс · \(batch.count) файлов", systemImage: "square.stack.3d.up")
+                            .font(.callout.weight(.semibold))
+                        Spacer()
+                        Text("\(Int(batch.fraction * 100)) %").font(.callout.monospacedDigit().weight(.semibold))
+                    }
+                    ProgressView(value: batch.fraction).progressViewStyle(.linear).controlSize(.large)
+                    Text("\(Display.bytes(batch.progress)) из \(Display.bytes(batch.size)) · учтены все файлы пачки")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 14)
+            }
             Divider()
             if queue.scanning {
                 HStack { ProgressView().controlSize(.small); Text("Перечисляем файлы в папках…").font(.caption); Spacer() }.padding(16)
@@ -148,6 +172,11 @@ private struct QueueRow: View {
                     Spacer()
                     Text(Route.label(transfer.route))
                 }.font(.system(size: 10)).foregroundStyle(.tertiary)
+                HStack {
+                    Text(transfer.eventTimeLabel)
+                    Spacer()
+                    Text(Display.dateTime(transfer.completedAt ?? transfer.time))
+                }.font(.system(size: 10)).foregroundStyle(.secondary)
                 if let error = transfer.exportError, !error.isEmpty {
                     Text("Ошибка сохранения: " + Display.error(error)).font(.caption).foregroundStyle(.orange)
                 } else if let error = transfer.error, !error.isEmpty { Text(Display.error(error)).font(.caption).foregroundStyle(.orange).lineLimit(2) }

@@ -156,6 +156,9 @@ func (n *Node) transferFile(ctx context.Context, r *FileRecord, p peer.ID, f *os
 			}
 			r.Progress = r.Size
 			r.Status = "delivered"
+			if r.CompletedAt == "" {
+				r.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
 			r.Error = ""
 			return n.saveFileRecord(*r)
 		case "resume":

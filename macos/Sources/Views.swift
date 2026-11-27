@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-private let accent = Color(red: 0.12, green: 0.46, blue: 0.40)
+private let accent = Color(red: 1.00, green: 0.42, blue: 0.10)
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
@@ -19,6 +19,7 @@ struct RootView: View {
         } message: { Text(model.error ?? "") }
         .sheet(isPresented: $model.showAddContact) { AddContactView() }
         .sheet(isPresented: $model.showProfile) { ProfileView() }
+        .sheet(isPresented: $model.showRelays) { RelaySettingsView() }
         .task { await model.bootstrap() }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTarget) { providers in model.importProviders(providers); return true }
         .overlay { if dropTarget { RoundedRectangle(cornerRadius: 14).strokeBorder(accent, lineWidth: 3).padding(5).allowsHitTesting(false) } }
@@ -35,7 +36,7 @@ struct BrandMark: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28).fill(accent.gradient)
-            Image(systemName: "bubble.left.and.bubble.right.fill")
+            Image(systemName: "dot.radiowaves.left.and.right")
                 .font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white)
         }.frame(width: size, height: size)
     }
@@ -100,10 +101,19 @@ struct MessengerView: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    BrandMark(size: 32)
-                    Text("Fuse").font(.headline)
+                    BrandMark(size: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Fuse").font(.headline)
+                        Text("P2P · без серверов").font(.system(size: 9)).foregroundStyle(.secondary)
+                    }
                     Spacer()
-                }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 22)
+                    Button { model.showProfile = true } label: { Image(systemName: "gearshape") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Настройки профиля и сети")
+                }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 14)
+                Picker("Раздел", selection: $model.showQueue) {
+                    Label("Чаты", systemImage: "bubble.left.and.bubble.right").tag(false)
+                    Label("Передачи", systemImage: "arrow.left.arrow.right").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 14)
                 HStack {
                     Text("СООБЩЕНИЯ").font(.system(size: 10, weight: .semibold)).tracking(1.3).foregroundStyle(.secondary)
                     Spacer()
@@ -139,10 +149,6 @@ struct MessengerView: View {
                         }
                     }.listStyle(.sidebar)
                 }
-                Divider()
-                Button { model.showQueue.toggle() } label: {
-                    HStack { Label("Очередь файлов", systemImage: "tray.full"); Spacer(); Text(String(model.transfers.filter { !$0.finished }.count + model.queue.staged.count)).monospacedDigit() }.padding(14)
-                }.buttonStyle(.plain)
                 Divider()
                 Button { model.showProfile = true } label: {
                     HStack(spacing: 10) {
@@ -187,6 +193,9 @@ struct MessengerView: View {
             }.background(Color(nsColor: .textBackgroundColor))
         }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button { model.showRelays = true } label: { Label("Relay", systemImage: "server.rack") }
+            }
             ToolbarItem(placement: .automatic) {
                 Button { model.showProfile = true } label: { Label("Мой ID", systemImage: "person.crop.circle") }
             }
@@ -351,7 +360,19 @@ struct MessageBubble: View {
         HStack {
             if event.outgoing { Spacer(minLength: 70) }
             VStack(alignment: .leading, spacing: 8) {
-                Text(event.message.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if let relay = RelayShare.address(from: event.message.text) {
+                    Label("Публичный relay", systemImage: "server.rack").font(.callout.weight(.semibold))
+                    Text(relay).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text("Административные реквизиты не включены. Добавление требует подтверждения.").font(.caption).foregroundStyle(.secondary)
+                    if !event.outgoing && !model.relays.contains(relay) {
+                        Button("Добавить этот relay") { Task { await model.addRelay(relay, bootstrap: true) } }
+                            .disabled(model.busyRelays)
+                    } else if model.relays.contains(relay) {
+                        Label("Сохранён в настройках", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(event.message.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 5) {
                     Text(Display.time(event.message.timestamp))
                     if event.outgoing {
@@ -424,7 +445,10 @@ struct FileCard: View {
                         } else { Text("Автосохранение…").font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer()
-                    Text(Display.time(transfer.time)).font(.system(size: 10)).foregroundStyle(.tertiary)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(transfer.eventTimeLabel)
+                        Text(Display.dateTime(transfer.completedAt ?? transfer.time))
+                    }.font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
             }.padding(16).frame(maxWidth: wide ? .infinity : 440)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))

@@ -1,5 +1,21 @@
 # Журнал проверок Fuse
 
+<a id="run-mac-nearby-relay-20261127"></a>
+## RUN-2026-11-27-001 — macOS UI, completed_at, LAN cache и relay
+
+Источник: [REQ-2026-11-27-MAC-NEARBY-RELAY](REQUESTS.md#req-mac-nearby-relay-20261127), TASK-FILES-001/003, TASK-RELAY-001/002/003, TASK-MAC-004.
+Устройство / ОС: Mac, macOS arm64, Command Line Tools Swift/SDK, Go 1.27.3. Базовый коммит `d13c529`; ветка `add-macos-client`, все изменения этого этапа локальные до итогового commit/push. Перед работой выполнены fetch и `pull --ff-only`, исходное дерево было чистым.
+
+- Изучены предоставленный React PeerDrop и SwiftUI/AppKit Fuse. Реализованы оранжевые разделы, сортировка `completed_at ?? time`, общий прогресс текущей пачки, локальные дата/время и сохранение UTC completion в ядре. Старые записи без `completed_at` остаются читаемыми; wire 2.1/2.0 не изменён.
+- `go test ./... -count=1 -timeout=5m` — PASS, включая новые проверки completion у отправителя/получателя, relay config/dedup/remove и LAN после свежего relay-cache. `go vet ./...` — PASS.
+- `scripts/test-macos-ui.sh` — PASS: прежние bridge/file/queue проверки, newest-first, completion date, aggregate progress, `Fuse relay v1` и `restart_required`. Сохранённые предупреждения Swift о лишних `await` в тестах не являются новыми ошибками.
+- `GO=... scripts/build-macos.sh` — PASS: собраны GUI/helper arm64, Linux x86_64 bootstrap-node и SSH-ресурсы, ad-hoc `codesign --verify --deep --strict` прошёл. Встроенная инструкция совпадает с исходником, Linux binary опознан как статический ELF x86-64, shell-сценарии проходят `bash -n`.
+- `python3 scripts/smoke-macos.py --bootstrap-core .build/smoke-bootstrap` — PASS дважды: настоящий GUI, собственный helper, временный loopback-bootstrap, сохранение ID/backup. Тестовые процессы завершены, пользовательские профиль и серверы не использовались.
+- Изолированный mock `ssh`/`scp`/`pbcopy` без сети — PASS: сценарий дошёл до `FUSE_RELAY`, сформировал ожидаемый `/dns4/.../p2p/...` и скопировал его. Реальные SSH-команды серверу при этом не отправлялись.
+- `git -c core.whitespace=cr-at-eol diff --check` — PASS после сохранения исходных CRLF/LF стилей. Публичные defaults и секреты не изменялись; SSH-ключи, `.env_server` и пользовательский config не читались.
+
+Ограничения: полный визуальный сценарий нового UI не записан, физические Android/Windows и Wi-Fi isolation не проверялись. SSH-сценарий проверен синтаксически и собран в `.app`, но новый VPS не создавался, firewall не менялся, реальная relay-резервация/передача через новый узел не выполнялась. Windows/Android UI для relay и отдельная кнопка «Я рядом» не реализованы. Это не завершает TASK-NET-001, TASK-MAC-003/004 и межплатформенные части relay.
+
 <a id="run-macos-import-20261118"></a>
 ## RUN-2026-11-18-002 — Перенос и проверка macOS-клиента
 

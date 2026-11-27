@@ -74,6 +74,7 @@ type Node struct {
 	fileGate       chan struct{}
 	fileQueueWake  chan struct{}
 	contactMu      sync.Mutex
+	relayMu        sync.Mutex
 	Host           host.Host
 	DHT            *dht.IpfsDHT
 	Journal        *storage.Journal

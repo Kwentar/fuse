@@ -197,6 +197,21 @@ func run(args []string) (int, error) {
 		if e = wire.Decode(b, &p.IDs); e != nil {
 			return 2, e
 		}
+	case "relays":
+		if len(pos) != 1 {
+			return 2, errors.New("USAGE: relays")
+		}
+	case "relay-add", "relay-remove":
+		if len(pos) < 2 || len(pos) > 3 {
+			return 2, errors.New("USAGE: relay-add|relay-remove MULTIADDR [--bootstrap]")
+		}
+		p.Address = pos[1]
+		if len(pos) == 3 {
+			if pos[2] != "--bootstrap" {
+				return 2, errors.New("USAGE: relay-add|relay-remove MULTIADDR [--bootstrap]")
+			}
+			p.Bootstrap = true
+		}
 	case "download-dir":
 		if len(pos) > 2 {
 			return 2, errors.New("USAGE: download-dir [PATH]")

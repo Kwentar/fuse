@@ -31,6 +31,9 @@ final class AppModel: ObservableObject {
     @Published var uploadRate: Double = 0
     @Published var downloadRate: Double = 0
     @Published var showQueue = false
+    @Published var showRelays = false
+    @Published var relays: [String] = []
+    @Published var busyRelays = false
     let core: CoreBridge
     let queue: FileQueue
     private let ownsLifecycle: Bool
@@ -40,6 +43,7 @@ final class AppModel: ObservableObject {
     private var polling = false
     private var stopping = false
     private var transientMessages: [ChatEvent] = []
+    var batchStarted: [String: String] = [:]
 
     init(profile: URL, core: CoreBridge? = nil, queue: FileQueue? = nil, peer: String? = nil) {
         let bridge = core ?? CoreBridge(profile: profile)
@@ -134,6 +138,7 @@ final class AppModel: ObservableObject {
             }
         } catch { notice = "Автосохранение требует внимания: " + error.localizedDescription }
         try await loadContacts()
+        await loadRelays()
         await refresh()
         startPolling()
     }
@@ -151,6 +156,12 @@ final class AppModel: ObservableObject {
         guard !starting, !stopping else { return }
         starting = true
         defer { starting = false }
+        pollTask?.cancel()
+        ready = false
+        if core.ownsRunningProcess {
+            queue.suspend()
+            await core.stop()
+        }
         do { try await connect() } catch { self.error = error.localizedDescription }
     }
     func refresh() async {
@@ -218,10 +229,46 @@ final class AppModel: ObservableObject {
         select(id.trimmingCharacters(in: .whitespacesAndNewlines))
         showAddContact = false
     }
-    func send() async {
-        guard canSend, let target = selectedID else { return }
-        let text = draft
-        drafts[target] = ""
+    func loadRelays() async {
+        do {
+            relays = try await core.call(["relays"]).checked().decode(RelayEntry.self).map(\.address)
+        } catch {
+            relays = []
+        }
+    }
+    func addRelay(_ address: String, bootstrap: Bool) async -> Bool {
+        guard !busyRelays else { return false }
+        busyRelays = true
+        defer { busyRelays = false }
+        do {
+            var args = ["--", "relay-add", address.trimmingCharacters(in: .whitespacesAndNewlines)]
+            if bootstrap { args.append("--bootstrap") }
+            let result = try await core.call(args).checked().decode(RelayMutation.self).first
+            relays = result?.relays ?? []
+            notice = "Relay сохранён. Перезапустите подключение, чтобы создать резервацию."
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+    func removeRelay(_ address: String, bootstrap: Bool = false) async {
+        guard !busyRelays else { return }
+        busyRelays = true
+        defer { busyRelays = false }
+        do {
+            var args = ["--", "relay-remove", address]
+            if bootstrap { args.append("--bootstrap") }
+            let result = try await core.call(args).checked().decode(RelayMutation.self).first
+            relays = result?.relays ?? []
+            notice = "Relay удалён из настроек. Перезапустите подключение."
+        } catch { self.error = error.localizedDescription }
+    }
+    func send(_ suppliedText: String? = nil) async {
+        guard ready, let target = selectedID, !sendingPeers.contains(target) else { return }
+        let text = suppliedText ?? draft
+        guard !text.isEmpty && text.utf8.count <= 65536 else { return }
+        if suppliedText == nil { drafts[target] = "" }
         sendingPeers.insert(target)
         defer { sendingPeers.remove(target) }
         do {
@@ -243,7 +290,7 @@ final class AppModel: ObservableObject {
             await refresh()
         } catch {
             self.error = error.localizedDescription
-            if drafts[target, default: ""].isEmpty { drafts[target] = text }
+            if suppliedText == nil && drafts[target, default: ""].isEmpty { drafts[target] = text }
         }
     }
     func retry(_ event: ChatEvent) async {
@@ -293,6 +340,8 @@ final class AppModel: ObservableObject {
             } else { response = alert.runModal() }
             guard response == .alertFirstButtonReturn else { return }
         }
+        let hasCurrentBatch = transfers.contains { $0.peerID == peer && !$0.finished } || queue.staged.contains { $0.peerID == peer }
+        if !hasCurrentBatch { batchStarted[peer] = ISO8601DateFormatter().string(from: Date()) }
         showQueue = true
         await queue.stage(urls, peer: peer)
         notice = "Добавлено файлов: \(queue.importCount). Остальные ждут свободного места в очереди."
