@@ -67,14 +67,16 @@ struct RelayMutation: Decodable {
 }
 enum RelayShare {
     static let marker = "Fuse relay v1"
-    static func message(_ address: String) -> String {
-        "\(marker)\n\(address)\nЭто публичный адрес подключения, без SSH-пароля и приватного ключа."
+    static func message(_ address: String) -> String { message([address]) }
+    static func message(_ addresses: [String]) -> String {
+        "\(marker)\n\(addresses.joined(separator: "\n"))\nЭто публичные адреса подключения, без SSH-паролей и приватных ключей."
     }
-    static func address(from text: String) -> String? {
+    static func addresses(from text: String) -> [String] {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard lines.count >= 2, lines[0] == marker, lines[1].hasPrefix("/"), lines[1].contains("/p2p/"), !lines[1].contains(" ") else { return nil }
-        return lines[1]
+        guard lines.first == marker else { return [] }
+        return lines.dropFirst().prefix(while: { $0.hasPrefix("/") && $0.contains("/p2p/") && !$0.contains(" ") })
     }
+    static func address(from text: String) -> String? { addresses(from: text).first }
 }
 struct PeerIdentity: Decodable {
     let peerID: String
@@ -138,6 +140,12 @@ struct Transfer: Decodable, Identifiable, Equatable {
     let exportError: String?
     var id: String { direction + ":" + peerID + ":" + fileID }
     var outgoing: Bool { direction == "out" }
+    var localPath: String? {
+        guard finished else { return nil }
+        if outgoing { return path.isEmpty ? nil : path }
+        if let exportPath, !exportPath.isEmpty { return exportPath }
+        return path.isEmpty ? nil : path
+    }
     var finished: Bool { status == "delivered" || status == "stored" }
     var fraction: Double { size > 0 ? min(1, max(0, Double(progress) / Double(size))) : (finished ? 1 : 0) }
     var active: Bool { outgoing && ["preparing", "connecting", "sending", "reconnecting"].contains(status) }

@@ -30,7 +30,9 @@ final class AppModel: ObservableObject {
     @Published var downloadDirectory = ""
     @Published var uploadRate: Double = 0
     @Published var downloadRate: Double = 0
-    @Published var showQueue = false
+    @Published var showAllTransfers = false
+    @Published var showContactTransfers = false
+    @Published var showRelayComposer = false
     @Published var showRelays = false
     @Published var relays: [String] = []
     @Published var busyRelays = false
@@ -204,7 +206,6 @@ final class AppModel: ObservableObject {
     }
     func select(_ peer: String?) {
         selectedID = peer
-        showQueue = false
         messages = []
         historyLimit = 100
         Task { await refreshSelection() }
@@ -342,7 +343,6 @@ final class AppModel: ObservableObject {
         }
         let hasCurrentBatch = transfers.contains { $0.peerID == peer && !$0.finished } || queue.staged.contains { $0.peerID == peer }
         if !hasCurrentBatch { batchStarted[peer] = ISO8601DateFormatter().string(from: Date()) }
-        showQueue = true
         await queue.stage(urls, peer: peer)
         notice = "Добавлено файлов: \(queue.importCount). Остальные ждут свободного места в очереди."
         await refresh()
@@ -432,6 +432,31 @@ final class AppModel: ObservableObject {
                 } catch { self.error = error.localizedDescription }
             }
         }
+    }
+    private func localFileURL(_ transfer: Transfer) -> URL? {
+        guard let path = transfer.localPath else { return nil }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        if !transfer.outgoing {
+            let privateDirectory = core.profile.appendingPathComponent("files").standardizedFileURL
+            let privateCopy = url.deletingLastPathComponent() == privateDirectory
+            let exportedCopy = transfer.exportPath == transfer.path && !(transfer.exportPath ?? "").isEmpty
+            guard privateCopy || exportedCopy else { return nil }
+        }
+        return url
+    }
+    func openFile(_ transfer: Transfer) {
+        guard let url = localFileURL(transfer), FileManager.default.fileExists(atPath: url.path) else {
+            error = "Локальный файл не найден. Возможно, он был перемещён или удалён."
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+    func revealFile(_ transfer: Transfer) {
+        guard let url = localFileURL(transfer), FileManager.default.fileExists(atPath: url.path) else {
+            error = "Локальный файл не найден. Возможно, он был перемещён или удалён."
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
     func copyID(_ id: String? = nil) {
         NSPasteboard.general.clearContents()

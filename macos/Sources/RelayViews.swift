@@ -45,12 +45,7 @@ struct RelaySettingsView: View {
                             Text(relay).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack {
-                                Button("Отправить в текущий чат") {
-                                    Task {
-                                        await model.send(RelayShare.message(relay))
-                                        model.notice = "Адрес relay отправлен без административных реквизитов"
-                                    }
-                                }.disabled(model.selectedID == nil || !model.ready)
+                                Text("Публичный адрес").font(.caption).foregroundStyle(.secondary)
                                 Spacer()
                                 Button("Удалить", role: .destructive) {
                                     Task { await model.removeRelay(relay, bootstrap: bootstrap) }
@@ -59,10 +54,6 @@ struct RelaySettingsView: View {
                         }.padding(.vertical, 5)
                     }
                 }.listStyle(.inset).frame(minHeight: 140)
-            }
-            if model.selectedID == nil {
-                Text("Выберите чат, чтобы отправить адрес relay собеседнику. Получатель подтверждает добавление сам.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 if model.busyRelays { ProgressView().controlSize(.small) }

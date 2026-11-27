@@ -38,6 +38,8 @@ struct BridgeTests {
         print("PASS: newest-first files, received completion timestamp, aggregate multi-file progress")
         let relayAddress="/dns4/relay.example/tcp/4001/p2p/12D3KooWExample"
         try require(RelayShare.address(from:RelayShare.message(relayAddress))==relayAddress,"relay share roundtrip")
+        let secondRelay=relayAddress.replacingOccurrences(of:"Example",with:"Second")
+        try require(RelayShare.addresses(from:RelayShare.message([relayAddress,secondRelay]))==[relayAddress,secondRelay],"multiple relay share roundtrip")
         try require(RelayShare.address(from:"Fuse relay v1\nhttps://phishing.example")==nil,"invalid relay share accepted")
         let mutation=try JSONDecoder().decode(RelayMutation.self,from:Data(#"{"address":"relay","relays":["relay"],"restart_required":true}"#.utf8))
         try require(mutation.restartRequired && mutation.relays==["relay"],"relay mutation decoding")

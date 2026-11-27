@@ -1,5 +1,20 @@
 # Журнал проверок Fuse
 
+<a id="run-mac-simplify-oss-20261127"></a>
+## RUN-2026-11-27-002 — Упрощение UI и open-source оформление
+
+Источник: [REQ-2026-11-27-MAC-SIMPLIFY-OSS](REQUESTS.md#req-mac-simplify-oss-20261127), TASK-MAC-004, TASK-OSS-001.
+Устройство / ОС: Mac, macOS arm64, Swift/SDK Command Line Tools, Go 1.27.3. База `5350769`, ветка `add-macos-client`; изменения до итогового commit/push локальные.
+
+- Сделан скриншот установленного предыдущего UI через ScreenCaptureKit; найдены визуальные дубли и перегруженные завершённые карточки. Координатные клики не меняли UI, System Events сообщил отсутствие Accessibility для osascript; управление приложением этим аудитом не считается проверенным.
+- Реализованы постоянная левая файловая панель, компактные карточки, оранжевый selection, зелёный успешный статус, Quick Look thumbnails, toast и multi-relay composer. Убраны лишние кнопки и подпись о серверах. Проверен компилятором весь SwiftUI-код, включая новый `TransferPanels.swift`.
+- `scripts/test-macos-ui.sh` — PASS, включая roundtrip нескольких relay; прежние предупреждения о лишних `await` в тестах сохраняются. `GO=... scripts/build-macos.sh` — PASS, подпись `.app` проверена; QuickLookThumbnailing подключён явно.
+- Два `smoke-macos.py` запуска с временным профилем/loopback — PASS. Пользовательский профиль не использовался для smoke. Это не визуальная приёмка новой компоновки.
+- `lens_diagnostics source=lsp` для шести изменённых Swift-файлов — 0 diagnostics. Ранее показанные 10 warnings относятся к существующему CLI stdout, `math/rand/v2` для несекретного reconnect backoff и ложной эвристике WaitGroup в goroutine/callback; изменения UI их не увеличивают. Покрытие Marksman отдельных Markdown неполное, поэтому документы проверены дополнительно.
+- Автоматическая проверка относительных Markdown-ссылок — PASS; `git -c core.whitespace=cr-at-eol diff --check` — PASS. README, CONTRIBUTING, SECURITY и платформенные TODO добавлены в упаковку исходников.
+
+Ограничения: новая сборка ещё не установлена поверх `/Applications/Fuse.app`: попытка graceful quit была отменена пользователем, принудительное завершение не применялось. Quick Look на реальных изображениях/видео, multi-relay отправка и новая визуальная компоновка не прошли ручную приёмку. Windows/Android не изменялись, физические устройства/VPS не проверялись. Лицензия не выбрана; TASK-OSS-001 остаётся открытой.
+
 <a id="run-mac-nearby-relay-20261127"></a>
 ## RUN-2026-11-27-001 — macOS UI, completed_at, LAN cache и relay
 

@@ -20,9 +20,28 @@ struct RootView: View {
         .sheet(isPresented: $model.showAddContact) { AddContactView() }
         .sheet(isPresented: $model.showProfile) { ProfileView() }
         .sheet(isPresented: $model.showRelays) { RelaySettingsView() }
+        .sheet(isPresented: $model.showAllTransfers) { QueueView(queue: model.queue) }
+        .sheet(isPresented: $model.showContactTransfers) { QueueView(queue: model.queue, peer: model.selectedID) }
+        .sheet(isPresented: $model.showRelayComposer) { RelayComposerView() }
         .task { await model.bootstrap() }
+        .task(id: model.notice) {
+            guard model.notice != nil else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !Task.isCancelled { model.notice = nil }
+        }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTarget) { providers in model.importProviders(providers); return true }
         .overlay { if dropTarget { RoundedRectangle(cornerRadius: 14).strokeBorder(accent, lineWidth: 3).padding(5).allowsHitTesting(false) } }
+        .overlay(alignment: .bottom) {
+            if let notice = model.notice {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(accent)
+                    Text(notice).font(.callout).lineLimit(2)
+                    Button { model.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                        .accessibilityLabel("Закрыть уведомление")
+                }.padding(.horizontal, 16).padding(.vertical, 11).background(.regularMaterial, in: Capsule())
+                    .shadow(radius: 8).padding(.bottom, 18)
+            }
+        }
         .onPasteCommand(of: [UTType.fileURL]) { model.importProviders($0) }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             model.notice = "Mac проснулся. Обновляем соединения…"
@@ -102,18 +121,9 @@ struct MessengerView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     BrandMark(size: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Fuse").font(.headline)
-                        Text("P2P · без серверов").font(.system(size: 9)).foregroundStyle(.secondary)
-                    }
+                    Text("Fuse").font(.headline)
                     Spacer()
-                    Button { model.showProfile = true } label: { Image(systemName: "gearshape") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Настройки профиля и сети")
-                }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 14)
-                Picker("Раздел", selection: $model.showQueue) {
-                    Label("Чаты", systemImage: "bubble.left.and.bubble.right").tag(false)
-                    Label("Передачи", systemImage: "arrow.left.arrow.right").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 14)
+                }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
                 HStack {
                     Text("СООБЩЕНИЯ").font(.system(size: 10, weight: .semibold)).tracking(1.3).foregroundStyle(.secondary)
                     Spacer()
@@ -132,23 +142,30 @@ struct MessengerView: View {
                     }.padding(24)
                     Spacer()
                 } else {
-                    List(selection: Binding(get: { model.selectedID }, set: { model.select($0) })) {
-                        ForEach(filtered) { contact in
-                            HStack(spacing: 10) {
-                                Avatar(name: contact.name, size: 38)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(contact.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                                    Text(Display.shortID(contact.peerID)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                            }.padding(.vertical, 6).tag(contact.peerID)
-                                .contextMenu {
-                                    Button("Открыть чат в отдельном окне") { openWindow(id: "conversation", value: contact.peerID) }
-                                    Button("Копировать Peer ID") { model.copyID(contact.peerID) }
-                                }
-                        }
-                    }.listStyle(.sidebar)
+                    ScrollView {
+                        LazyVStack(spacing: 3) {
+                            ForEach(filtered) { contact in
+                                Button { model.select(contact.peerID) } label: {
+                                    HStack(spacing: 10) {
+                                        Avatar(name: contact.name, size: 38)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(contact.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                                            Text(Display.shortID(contact.peerID)).font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(Color.primary.opacity(0.65))
+                                        }
+                                        Spacer(minLength: 0)
+                                    }.padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                    .background(model.selectedID == contact.peerID ? accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                    .contextMenu {
+                                        Button("Открыть чат в отдельном окне") { openWindow(id: "conversation", value: contact.peerID) }
+                                        Button("Копировать Peer ID") { model.copyID(contact.peerID) }
+                                    }
+                            }
+                        }.padding(.horizontal, 8)
+                    }
                 }
+                SidebarTransfersPanel()
                 Divider()
                 Button { model.showProfile = true } label: {
                     HStack(spacing: 10) {
@@ -156,7 +173,7 @@ struct MessengerView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(model.name).font(.callout.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                             HStack(spacing: 5) {
-                                Circle().fill(model.ready && model.status?.state == "online" ? accent : .orange).frame(width: 6, height: 6)
+                                Circle().fill(model.ready && model.status?.state == "online" ? .green : .orange).frame(width: 6, height: 6)
                                 Text(model.ready ? (model.status?.state == "online" ? "Сеть готова" : "Ограниченная связность") : "Ядро не подключено")
                                     .font(.system(size: 10)).foregroundStyle(.secondary)
                             }
@@ -176,28 +193,16 @@ struct MessengerView: View {
                         Button("Перезапустить подключение") { Task { await model.reconnect() } }.disabled(model.starting)
                     }.padding(12).background(.orange.opacity(0.1))
                 }
-                if model.showQueue {
-                    HStack { Button("Вернуться в чат") { model.showQueue = false }; Spacer() }.padding(.horizontal, 20).padding(.top, 10)
-                    QueueView(queue: model.queue)
-                }
-                else if model.selectedContact != nil { ConversationView() }
+                if model.selectedContact != nil { ConversationView() }
                 else { EmptyConversationView() }
-                if let notice = model.notice {
-                    HStack {
-                        Image(systemName: "info.circle")
-                        Text(notice).font(.caption)
-                        Spacer()
-                        Button { model.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Закрыть уведомление")
-                    }.foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 9).background(.quaternary.opacity(0.3))
-                }
             }.background(Color(nsColor: .textBackgroundColor))
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
-                Button { model.showRelays = true } label: { Label("Relay", systemImage: "server.rack") }
+                Button { model.showRelays = true } label: { Label("Relay", systemImage: "server.rack").labelStyle(.titleAndIcon) }
             }
             ToolbarItem(placement: .automatic) {
-                Button { model.showProfile = true } label: { Label("Мой ID", systemImage: "person.crop.circle") }
+                Button { model.showProfile = true } label: { Label("Мой ID", systemImage: "person.crop.circle").labelStyle(.titleAndIcon) }
             }
         }
     }
@@ -241,8 +246,6 @@ struct EmptyConversationView: View {
 
 struct ConversationView: View {
     @EnvironmentObject var model: AppModel
-    @State private var tab = "chat"
-    @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -250,23 +253,17 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(model.selectedContact?.name ?? "").font(.title3.weight(.semibold))
                     HStack(spacing: 5) {
-                        Circle().fill(model.ready && model.selectedRoute?.connected == true ? accent : .secondary.opacity(0.5)).frame(width: 6, height: 6)
+                        Circle().fill(model.ready && model.selectedRoute?.connected == true ? .green : .secondary.opacity(0.5)).frame(width: 6, height: 6)
                         Text(model.ready ? (model.selectedRoute?.label ?? "Соединение ещё не установлено") : "Состояние соединения неизвестно")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Picker("Вид", selection: $tab) {
-                    Text("Чат").tag("chat")
-                    Text("Очередь").tag("files")
-                }.pickerStyle(.segmented).frame(width: 170)
-                Button { if let id = model.selectedID { model.copyID(id) } } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.plain).help("Копировать ID собеседника")
-                Button { if let id = model.selectedID { openWindow(id: "conversation", value: id) } } label: { Image(systemName: "macwindow.on.rectangle") }
-                    .buttonStyle(.plain).help("Открыть отдельное окно чата")
+                Button { model.showContactTransfers = true } label: { Label("Файлы контакта", systemImage: "tray.full") }
+                    .buttonStyle(.bordered)
             }.padding(.horizontal, 24).padding(.vertical, 17)
             Divider()
-            if tab == "chat" { chatTimeline } else { QueueView(queue: model.queue, peer: model.selectedID) }
+            chatTimeline
             Divider()
             composer
         }
@@ -306,21 +303,6 @@ struct ConversationView: View {
          + model.selectedTransfers.map { TimelineItem(id: $0.id, time: $0.time, message: nil, file: $0) })
             .sorted { $0.time < $1.time }
     }
-    private var fileList: some View {
-        ScrollView {
-            LazyVStack(spacing: 16) {
-                HStack {
-                    Text("Передачи").font(.headline)
-                    Spacer()
-                    Text("До 2 исходящих одновременно").font(.caption).foregroundStyle(.secondary)
-                }.padding(.vertical, 8)
-                if model.selectedTransfers.isEmpty {
-                    ContentUnavailableView("Файлов пока нет", systemImage: "doc", description: Text("Выберите файл кнопкой со скрепкой."))
-                }
-                ForEach(model.selectedTransfers) { FileCard(transfer: $0, wide: true) }
-            }.padding(24)
-        }
-    }
     private var composer: some View {
         VStack(spacing: 10) {
             MessageEditor(text: Binding(get: { model.draft }, set: { model.draft = $0 }), onFiles: { model.pasteFiles() })
@@ -334,11 +316,11 @@ struct ConversationView: View {
             HStack(spacing: 12) {
                 Button { model.chooseFile() } label: { Label("Файл", systemImage: "paperclip") }
                     .buttonStyle(.plain).disabled(!model.ready).help("Добавить файлы и папки в очередь")
+                Button { model.showRelayComposer = true } label: { Label("Relay", systemImage: "server.rack") }
+                    .buttonStyle(.plain).disabled(!model.ready).help("Выбрать и отправить публичные relay этому контакту")
                 Spacer()
                 if model.draft.utf8.count > 60000 {
                     Text("\(model.draft.utf8.count) / 65 536 байт").font(.caption).foregroundStyle(model.draft.utf8.count > 65536 ? .red : .secondary)
-                } else {
-                    Text("⌘↩ отправить · ↩ новая строка").font(.system(size: 10)).foregroundStyle(.tertiary)
                 }
                 Button { Task { await model.send() } } label: { Label("Отправить", systemImage: "arrow.up") }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command).disabled(!model.canSend)
@@ -360,15 +342,24 @@ struct MessageBubble: View {
         HStack {
             if event.outgoing { Spacer(minLength: 70) }
             VStack(alignment: .leading, spacing: 8) {
-                if let relay = RelayShare.address(from: event.message.text) {
-                    Label("Публичный relay", systemImage: "server.rack").font(.callout.weight(.semibold))
-                    Text(relay).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text("Административные реквизиты не включены. Добавление требует подтверждения.").font(.caption).foregroundStyle(.secondary)
-                    if !event.outgoing && !model.relays.contains(relay) {
-                        Button("Добавить этот relay") { Task { await model.addRelay(relay, bootstrap: true) } }
-                            .disabled(model.busyRelays)
-                    } else if model.relays.contains(relay) {
-                        Label("Сохранён в настройках", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                let sharedRelays = RelayShare.addresses(from: event.message.text)
+                if !sharedRelays.isEmpty {
+                    Label(sharedRelays.count == 1 ? "Публичный relay" : "Публичные relay · \(sharedRelays.count)", systemImage: "server.rack")
+                        .font(.callout.weight(.semibold))
+                    ForEach(sharedRelays, id: \.self) { relay in
+                        Text(relay).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !event.outgoing {
+                        let missing = sharedRelays.filter { !model.relays.contains($0) }
+                        if !missing.isEmpty {
+                            Button(missing.count == 1 ? "Добавить relay" : "Добавить все") {
+                                Task {
+                                    for relay in missing { _ = await model.addRelay(relay, bootstrap: true) }
+                                }
+                            }.disabled(model.busyRelays)
+                        } else {
+                            Label("Сохранены в настройках", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 } else {
                     Text(event.message.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -403,56 +394,50 @@ struct FileCard: View {
     var body: some View {
         HStack {
             if transfer.outgoing && !wide { Spacer(minLength: 50) }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: transfer.finished ? "doc.badge.checkmark" : "doc")
-                        .font(.system(size: 23, weight: .light)).foregroundStyle(accent)
-                        .frame(width: 42, height: 46).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-                    VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    FileThumbnail(transfer: transfer, size: 52)
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(transfer.name).font(.callout.weight(.semibold)).lineLimit(2).textSelection(.enabled)
-                        Text("\(transfer.outgoing ? "Исходящий" : "Входящий") · \(Display.bytes(transfer.size))")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text(Display.bytes(transfer.size)).font(.caption).foregroundStyle(Color.primary.opacity(0.65))
                     }
                     Spacer(minLength: 0)
-                    if transfer.finished { Image(systemName: "checkmark.circle.fill").foregroundStyle(accent) }
                 }
-                if transfer.status == "preparing" {
-                    ProgressView().progressViewStyle(.linear)
-                } else { ProgressView(value: transfer.liveFraction).progressViewStyle(.linear) }
-                HStack {
-                    Text(transfer.statusLabel).font(.caption.weight(.medium))
-                    Spacer()
-                    Text("\(Int(transfer.liveFraction * 100)) % · \(transfer.speed)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Text("\(Display.bytes(transfer.progress)) подтверждено · \(Display.bytes(transfer.liveProgress)) / \(Display.bytes(transfer.size))")
-                    .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                if let route = transfer.route, !route.isEmpty {
-                    Label(Route.label(route), systemImage: route == "relay" ? "server.rack" : "point.3.connected.trianglepath.dotted")
-                        .font(.caption).foregroundStyle(.secondary)
+                if !transfer.finished {
+                    ProgressView(value: transfer.liveFraction).progressViewStyle(.linear)
+                    HStack(spacing: 6) {
+                        Text(transfer.statusLabel).font(.caption.weight(.medium))
+                        if let route = transfer.route, !route.isEmpty { Text("· " + Route.label(route)) }
+                        Spacer()
+                        Text("\(Int(transfer.liveFraction * 100)) %")
+                        if transfer.bytesPerSecond ?? 0 > 0 { Text("· " + transfer.speed) }
+                    }.font(.caption.monospacedDigit()).foregroundStyle(Color.primary.opacity(0.65))
                 }
                 if let error = transfer.error, !error.isEmpty {
-                    Text(Display.error(error)).font(.caption).foregroundStyle(transfer.status == "paused" ? .orange : .secondary)
+                    Text(Display.error(error)).font(.caption).foregroundStyle(.orange)
                 }
-                if let error = transfer.exportError, !error.isEmpty { Text("Ошибка автосохранения: " + Display.error(error)).font(.caption).foregroundStyle(.orange) }
+                if let error = transfer.exportError, !error.isEmpty {
+                    Text("Ошибка сохранения: " + Display.error(error)).font(.caption).foregroundStyle(.orange)
+                }
                 HStack {
-                    if transfer.outgoing && !transfer.finished && transfer.status != "paused" {
-                        Button("Пауза") { Task { await model.fileAction("pause-file", transfer: transfer) } }.disabled(!model.ready || model.busyFiles.contains(transfer.id))
-                    } else if transfer.outgoing && !transfer.finished {
-                        Button("Продолжить") { Task { await model.fileAction("resume-file", transfer: transfer) } }.disabled(!model.ready || model.busyFiles.contains(transfer.id))
-                    } else if !transfer.outgoing && transfer.finished {
-                        if let path = transfer.exportPath, !path.isEmpty {
-                            Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                        } else { Text("Автосохранение…").font(.caption).foregroundStyle(.secondary) }
+                    if transfer.finished {
+                        Button("Открыть") { model.openFile(transfer) }.disabled(transfer.localPath == nil)
+                        if transfer.localPath != nil {
+                            Button { model.revealFile(transfer) } label: { Image(systemName: "folder") }
+                                .buttonStyle(.plain).help("Показать в Finder").accessibilityLabel("Показать в Finder")
+                        }
+                    } else if transfer.outgoing {
+                        Button(transfer.status == "paused" ? "Продолжить" : "Пауза") {
+                            Task { await model.fileAction(transfer.status == "paused" ? "resume-file" : "pause-file", transfer: transfer) }
+                        }.disabled(!model.ready || model.busyFiles.contains(transfer.id))
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(transfer.eventTimeLabel)
-                        Text(Display.dateTime(transfer.completedAt ?? transfer.time))
-                    }.font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Text("\(transfer.eventTimeLabel) · \(Display.dateTime(transfer.completedAt ?? transfer.time))")
+                        .font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.6))
                 }
-            }.padding(16).frame(maxWidth: wide ? .infinity : 440)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary, lineWidth: 1))
+            }.padding(14).frame(maxWidth: wide ? .infinity : 460)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.quaternary, lineWidth: 1))
                 .help(transfer.sha256.isEmpty ? "SHA-256 вычисляется" : "SHA-256: " + transfer.sha256)
             if !transfer.outgoing && !wide { Spacer(minLength: 50) }
         }

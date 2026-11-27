@@ -72,6 +72,7 @@ struct QueueView: View {
                 }.padding(12).background(.orange.opacity(0.1))
             }
         }
+        .frame(minWidth: 760, minHeight: 580)
         .sheet(isPresented: $showIssues) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Результат добавления файлов").font(.title2)
@@ -155,38 +156,41 @@ private struct QueueRow: View {
     let contactName: String?
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: transfer.outgoing ? "arrow.up.doc" : "arrow.down.doc")
-                .font(.title2).foregroundStyle(.tint).frame(width: 30)
+            FileThumbnail(transfer: transfer, size: 42)
             VStack(alignment: .leading, spacing: 5) {
-                HStack { Text(transfer.name).font(.callout.weight(.medium)).lineLimit(1); Spacer(); Text(Display.bytes(transfer.size)).font(.caption.monospacedDigit()) }
-                ProgressView(value: transfer.liveFraction).progressViewStyle(.linear)
                 HStack {
-                    Text(transfer.statusLabel)
-                    Text("· " + (contactName ?? Display.shortID(transfer.peerID))).lineLimit(1)
+                    Text(transfer.name).font(.callout.weight(.medium)).lineLimit(1)
                     Spacer()
-                    Text(transfer.speed).monospacedDigit()
-                    Text("\(Int(transfer.liveFraction * 100)) %").monospacedDigit()
-                }.font(.system(size: 10)).foregroundStyle(.secondary)
-                HStack {
-                    Text("\(Display.bytes(transfer.progress)) подтверждено · \(Display.bytes(transfer.liveProgress)) передано")
-                    Spacer()
-                    Text(Route.label(transfer.route))
-                }.font(.system(size: 10)).foregroundStyle(.tertiary)
-                HStack {
-                    Text(transfer.eventTimeLabel)
-                    Spacer()
-                    Text(Display.dateTime(transfer.completedAt ?? transfer.time))
-                }.font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(Display.bytes(transfer.size)).font(.caption.monospacedDigit())
+                }
+                Text(contactName ?? Display.shortID(transfer.peerID)).font(.caption).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
+                if !transfer.finished {
+                    ProgressView(value: transfer.liveFraction).progressViewStyle(.linear)
+                    HStack {
+                        Text(transfer.statusLabel)
+                        Spacer()
+                        Text("\(Int(transfer.liveFraction * 100)) %")
+                        if transfer.bytesPerSecond ?? 0 > 0 { Text("· " + transfer.speed) }
+                    }.font(.caption.monospacedDigit()).foregroundStyle(Color.primary.opacity(0.65))
+                } else {
+                    Text("\(transfer.eventTimeLabel) · \(Display.dateTime(transfer.completedAt ?? transfer.time))")
+                        .font(.caption).foregroundStyle(Color.primary.opacity(0.6))
+                }
                 if let error = transfer.exportError, !error.isEmpty {
                     Text("Ошибка сохранения: " + Display.error(error)).font(.caption).foregroundStyle(.orange)
-                } else if let error = transfer.error, !error.isEmpty { Text(Display.error(error)).font(.caption).foregroundStyle(.orange).lineLimit(2) }
+                } else if let error = transfer.error, !error.isEmpty {
+                    Text(Display.error(error)).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                }
             }
             if transfer.outgoing && !transfer.finished {
                 Button { Task { await model.fileAction(transfer.status == "paused" ? "resume-file" : "pause-file", transfer: transfer) } } label: {
                     Image(systemName: transfer.status == "paused" ? "play.fill" : "pause.fill")
                 }.buttonStyle(.borderless).help(transfer.status == "paused" ? "Продолжить" : "Пауза").disabled(!model.ready || model.busyFiles.contains(transfer.id))
-            } else if let path = transfer.exportPath, !path.isEmpty {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: { Image(systemName: "folder") }.buttonStyle(.borderless).help("Показать в Finder")
+            } else if transfer.finished {
+                Button { model.openFile(transfer) } label: { Image(systemName: "arrow.up.right.square") }
+                    .buttonStyle(.borderless).help("Открыть файл")
+                Button { model.revealFile(transfer) } label: { Image(systemName: "folder") }
+                    .buttonStyle(.borderless).help("Показать в Finder")
             }
         }
     }
