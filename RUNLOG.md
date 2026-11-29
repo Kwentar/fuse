@@ -1,5 +1,17 @@
 # Журнал проверок Fuse
 
+<a id="run-mac-ux-complete-20261127"></a>
+## RUN-2026-11-27-005 — Выбранные macOS-функции
+
+Источник: [REQ-2026-11-27-MAC-UX-COMPLETE](REQUESTS.md#req-mac-ux-complete-20261127). База `3e197a6`, ветка `add-macos-client`; остальные ручные проверки пользователь исключил из этого этапа.
+
+- Реализованы http/https links, copy message/file, cancel file/batch, local hide/delete с файловой галочкой по умолчанию и новая orange/graphite иконка. Windows/Android TODO дополнены только отсутствующим паритетом; Android не получает desktop-окна или несвойственный file clipboard.
+- `go test ./internal/storage ./internal/node ./internal/cli -count=1 -timeout=5m` — PASS: persisted cancelled/reload, исходник, partial receiver cleanup, delivered race guard, deleteLocal true/false, hidden dedup/restart.
+- `scripts/test-macos-ui.sh` — PASS, включая staged cancel marker. Прежние предупреждения о лишних `await` в тестах не относятся к новой логике.
+- `scripts/build-macos.sh` — PASS, вся новая SwiftUI-вьюха и иконка компилируются, `.app` подписан. `AppIcon.icns` преобразован в PNG 1024×1024 и визуально проверен.
+
+Финальные `go test ./... -count=1 -timeout=5m` и `go vet ./...` — PASS; повторная сборка и два smoke-запуска — PASS. pi-lens для семи затронутых Swift-файлов — 0 diagnostics. Относительные Markdown-ссылки и diff проверяются перед коммитом. Не заявляются ручной клик по ссылке, вставка скопированного файла в Finder, контекстное удаление в GUI и реальная сетевая гонка cancel/delivered; автотесты покрывают логику, но не эти жесты.
+
 ## RUN-2026-11-27-004 — Сверка бэклога
 
 Изменены только Markdown. Код Windows/macOS/Android сопоставлен с пунктами задач; статусы macOS исправлены по коду и скриншотам установленной версии. Платформенные TODO проверены на ссылки TASK-CHAT-001/002/003, TASK-FILES-001–006, TASK-RELAY-001/002/003 и Android TASK-NET-001. Относительные ссылки и `git -c core.whitespace=cr-at-eol diff --check` проверяются перед коммитом. Новые тесты, сборки и приёмка устройств для этой документной правки не запускались.

@@ -186,9 +186,9 @@ func run(args []string) (int, error) {
 		}
 		p.ID = pos[1]
 		p.Path = pos[2]
-	case "pause-files", "resume-files":
+	case "pause-files", "resume-files", "cancel-files":
 		if len(pos) != 1 || !stdin {
-			return 2, errors.New("USAGE: pause-files|resume-files --stdin")
+			return 2, errors.New("USAGE: pause-files|resume-files|cancel-files --stdin")
 		}
 		b, e := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
 		if e != nil {
@@ -231,7 +231,7 @@ func run(args []string) (int, error) {
 		if e = wire.Decode(b, &p.Paths); e != nil {
 			return 2, e
 		}
-	case "pause-file", "resume-file":
+	case "pause-file", "resume-file", "cancel-file":
 		if len(pos) != 2 || !messaging.ValidID(pos[1]) {
 			return 2, errors.New("INVALID_FILE_ID")
 		}
@@ -304,6 +304,22 @@ func run(args []string) (int, error) {
 			return 2, errors.New("INVALID_MESSAGE_ID")
 		}
 		p.ID = pos[1]
+	case "delete-message":
+		if len(pos) != 2 || !messaging.ValidID(pos[1]) {
+			return 2, errors.New("INVALID_MESSAGE_ID")
+		}
+		p.ID = pos[1]
+	case "delete-file":
+		if len(pos) < 2 || len(pos) > 3 || !messaging.ValidID(pos[1]) {
+			return 2, errors.New("INVALID_FILE_ID")
+		}
+		p.ID = pos[1]
+		if len(pos) == 3 {
+			if pos[2] != "--delete-local" {
+				return 2, errors.New("USAGE: delete-file ID [--delete-local]")
+			}
+			p.DeleteLocal = true
+		}
 	case "history":
 		if len(pos) > 2 {
 			return 2, errors.New("USAGE: history [PEER_ID]")

@@ -75,7 +75,7 @@ struct FileThumbnail: View {
 struct SidebarTransfersPanel: View {
     @EnvironmentObject var model: AppModel
     private var transfers: [Transfer] { Array(Display.latestFirst(model.transfers).prefix(3)) }
-    private var active: [Transfer] { model.transfers.filter { !$0.finished } }
+    private var active: [Transfer] { model.transfers.filter { !$0.terminal } }
 
     var body: some View {
         VStack(spacing: 0) {

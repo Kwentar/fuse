@@ -60,6 +60,37 @@ func TestDurableConcurrentDeduplication(t *testing.T) {
 		t.Fatal("conflict accepted", e)
 	}
 }
+func TestHiddenMessageRetainsDeduplication(t *testing.T) {
+	dir, p := setup(t)
+	j, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m, _ := messaging.New("delete locally")
+	if status, e := j.Receive(p, m); e != nil || status != "stored" {
+		t.Fatal(status, e)
+	}
+	if e = j.Hide(m.ID); e != nil {
+		t.Fatal(e)
+	}
+	count := 0
+	if e = j.History(p.String(), 50, func(Event) error { count++; return nil }); e != nil || count != 0 {
+		t.Fatal("hidden message remained visible", count, e)
+	}
+	j.Close()
+	j, e = Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer j.Close()
+	if status, e := j.Receive(p, m); e != nil || status != "duplicate" {
+		t.Fatal("hidden message lost deduplication", status, e)
+	}
+	if e = j.History(p.String(), 50, func(Event) error { count++; return nil }); e != nil || count != 0 {
+		t.Fatal("hide did not survive restart", count, e)
+	}
+}
+
 func TestRecoveryAndStorageFailure(t *testing.T) {
 	dir, p := setup(t)
 	j, e := Open(dir)

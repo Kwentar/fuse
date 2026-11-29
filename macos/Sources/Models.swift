@@ -132,6 +132,7 @@ struct Transfer: Decodable, Identifiable, Equatable {
     let path: String
     let time: String
     let completedAt: String?
+    let hidden: Bool?
     let route: String?
     let error: String?
     let transferred: Int64?
@@ -147,12 +148,14 @@ struct Transfer: Decodable, Identifiable, Equatable {
         return path.isEmpty ? nil : path
     }
     var finished: Bool { status == "delivered" || status == "stored" }
+    var terminal: Bool { finished || status == "cancelled" }
     var fraction: Double { size > 0 ? min(1, max(0, Double(progress) / Double(size))) : (finished ? 1 : 0) }
     var active: Bool { outgoing && ["preparing", "connecting", "sending", "reconnecting"].contains(status) }
     var liveProgress: Int64 { max(progress, min(size, transferred ?? progress)) }
     var liveFraction: Double { size > 0 ? min(1, max(0, Double(liveProgress) / Double(size))) : (finished ? 1 : 0) }
     var speed: String { Display.rate(bytesPerSecond ?? 0) }
     var eventTimeLabel: String {
+        if status == "cancelled" { return "Отменено" }
         if !finished { return "Добавлено" }
         if completedAt == nil { return "Старая запись · время начала" }
         return outgoing ? "Доставлено" : "Принято"
@@ -169,6 +172,7 @@ struct Transfer: Decodable, Identifiable, Equatable {
         case "delivered": return "Доставлено"
         case "stored": return "Получено и проверено"
         case "exporting": return "Сохраняем в папку загрузок"
+        case "cancelled": return outgoing ? "Отменено" : "Отменено отправителем"
         case "error", "failed": return "Ошибка"
         default: return status
         }
@@ -176,7 +180,7 @@ struct Transfer: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case fileID = "file_id", peerID = "peer_id"
         case name, size, progress, sha256, direction, status, path, time, route, error, transferred
-        case completedAt = "completed_at"
+        case completedAt = "completed_at", hidden
         case bytesPerSecond = "bytes_per_second", exportPath = "export_path", exportError = "export_error"
     }
 }

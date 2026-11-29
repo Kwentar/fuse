@@ -11,13 +11,14 @@ struct QueueView: View {
     @State private var busy = false
     @State private var showIssues = false
     private var records: [Transfer] {
-        Display.latestFirst(model.transfers.filter { (peer == nil || $0.peerID == peer) && (filter == "all" || !$0.finished || !($0.exportError ?? "").isEmpty) })
+        Display.latestFirst(model.transfers.filter { (peer == nil || $0.peerID == peer) && (filter == "all" || !$0.terminal || !($0.exportError ?? "").isEmpty) })
     }
     private var batchTransfers: [Transfer] {
         let candidates = model.transfers.filter { peer == nil || $0.peerID == peer }
         return candidates.filter { transfer in
+            if transfer.status == "cancelled" { return false }
             if !transfer.finished { return true }
-            let firstPending = candidates.filter { $0.peerID == transfer.peerID && !$0.finished }.map(\.time).min()
+            let firstPending = candidates.filter { $0.peerID == transfer.peerID && !$0.terminal }.map(\.time).min()
             guard let started = model.batchStarted[transfer.peerID] ?? firstPending else { return false }
             return transfer.time >= started
         }
@@ -30,7 +31,7 @@ struct QueueView: View {
         VStack(spacing: 0) {
             queueHeader
             let batch = TransferBatchSummary(batchTransfers, staged: staged)
-            if batch.count > 1 && (batchTransfers.contains { !$0.finished } || !staged.isEmpty) {
+            if batch.count > 1 && (batchTransfers.contains { !$0.terminal } || !staged.isEmpty) {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -109,6 +110,7 @@ struct QueueView: View {
                 }
                 Button(selection.isEmpty ? "Пауза всей очереди" : "Пауза выбранных") { act("pause-files") }
                 Button(selection.isEmpty ? "Продолжить очередь" : "Продолжить выбранные") { act("resume-files") }
+                Button(selection.isEmpty ? "Отменить очередь" : "Отменить выбранные", role: .destructive) { act("cancel-files") }
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
             }.controlSize(.small).padding(.horizontal, 20).padding(.bottom, 12).disabled(busy)
@@ -164,7 +166,7 @@ private struct QueueRow: View {
                     Text(Display.bytes(transfer.size)).font(.caption.monospacedDigit())
                 }
                 Text(contactName ?? Display.shortID(transfer.peerID)).font(.caption).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
-                if !transfer.finished {
+                if !transfer.terminal {
                     ProgressView(value: transfer.liveFraction).progressViewStyle(.linear)
                     HStack {
                         Text(transfer.statusLabel)
@@ -182,13 +184,17 @@ private struct QueueRow: View {
                     Text(Display.error(error)).font(.caption).foregroundStyle(.orange).lineLimit(2)
                 }
             }
-            if transfer.outgoing && !transfer.finished {
+            if transfer.outgoing && !transfer.terminal {
                 Button { Task { await model.fileAction(transfer.status == "paused" ? "resume-file" : "pause-file", transfer: transfer) } } label: {
                     Image(systemName: transfer.status == "paused" ? "play.fill" : "pause.fill")
                 }.buttonStyle(.borderless).help(transfer.status == "paused" ? "Продолжить" : "Пауза").disabled(!model.ready || model.busyFiles.contains(transfer.id))
+                Button { Task { await model.fileAction("cancel-file", transfer: transfer) } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless).help("Отменить передачу").disabled(!model.ready || model.busyFiles.contains(transfer.id))
             } else if transfer.finished {
                 Button { model.openFile(transfer) } label: { Image(systemName: "arrow.up.right.square") }
                     .buttonStyle(.borderless).help("Открыть файл")
+                Button { model.copyFile(transfer) } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless).help("Копировать файл")
                 Button { model.revealFile(transfer) } label: { Image(systemName: "folder") }
                     .buttonStyle(.borderless).help("Показать в Finder")
             }

@@ -23,6 +23,8 @@ struct RootView: View {
         .sheet(isPresented: $model.showAllTransfers) { QueueView(queue: model.queue) }
         .sheet(isPresented: $model.showContactTransfers) { QueueView(queue: model.queue, peer: model.selectedID) }
         .sheet(isPresented: $model.showRelayComposer) { RelayComposerView() }
+        .sheet(item: $model.deleteMessageTarget) { event in DeleteMessageConfirmation(event: event) }
+        .sheet(item: $model.deleteFileTarget) { transfer in DeleteFileConfirmation(transfer: transfer) }
         .task { await model.bootstrap() }
         .task(id: model.notice) {
             guard model.notice != nil else { return }
@@ -335,9 +337,30 @@ private struct TimelineItem: Identifiable {
     let file: Transfer?
 }
 
+struct LinkText: View {
+    let text: String
+    private var attributed: AttributedString {
+        var result = AttributedString(text)
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        detector.matches(in: text, range: range).forEach { match in
+            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let target = Range(match.range, in: result) else { return }
+            result[target].link = url
+            result[target].foregroundColor = accent
+            result[target].underlineStyle = .single
+        }
+        return result
+    }
+    var body: some View {
+        Text(attributed).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct MessageBubble: View {
     @EnvironmentObject var model: AppModel
     let event: ChatEvent
+    @State private var hovering = false
     var body: some View {
         HStack {
             if event.outgoing { Spacer(minLength: 70) }
@@ -362,7 +385,7 @@ struct MessageBubble: View {
                         }
                     }
                 } else {
-                    Text(event.message.text).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    LinkText(text: event.message.text)
                 }
                 HStack(spacing: 5) {
                     Text(Display.time(event.message.timestamp))
@@ -370,6 +393,8 @@ struct MessageBubble: View {
                         Image(systemName: event.status == "delivered" ? "checkmark.circle" : (event.status == "pending" ? "clock" : "exclamationmark.circle"))
                         Text(event.statusLabel)
                     }
+                    Button { model.copyMessage(event) } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.plain).opacity(hovering ? 1 : 0.45).help("Копировать сообщение").accessibilityLabel("Копировать сообщение")
                 }.font(.system(size: 10)).foregroundStyle(.secondary)
                 if event.retryable {
                     if event.status == "delivery_unknown" {
@@ -382,6 +407,12 @@ struct MessageBubble: View {
             }.padding(14)
                 .background(event.outgoing ? accent.opacity(0.11) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
                 .frame(maxWidth: 540, alignment: event.outgoing ? .trailing : .leading)
+                .onHover { hovering = $0 }
+                .contextMenu {
+                    Button("Копировать сообщение") { model.copyMessage(event) }
+                    Divider()
+                    Button("Удалить на этом Mac…", role: .destructive) { model.deleteMessageTarget = event }
+                }
             if !event.outgoing { Spacer(minLength: 70) }
         }
     }
@@ -403,7 +434,7 @@ struct FileCard: View {
                     }
                     Spacer(minLength: 0)
                 }
-                if !transfer.finished {
+                if !transfer.terminal {
                     ProgressView(value: transfer.liveFraction).progressViewStyle(.linear)
                     HStack(spacing: 6) {
                         Text(transfer.statusLabel).font(.caption.weight(.medium))
@@ -423,12 +454,17 @@ struct FileCard: View {
                     if transfer.finished {
                         Button("Открыть") { model.openFile(transfer) }.disabled(transfer.localPath == nil)
                         if transfer.localPath != nil {
+                            Button { model.copyFile(transfer) } label: { Image(systemName: "doc.on.doc") }
+                                .buttonStyle(.plain).help("Копировать файл").accessibilityLabel("Копировать файл")
                             Button { model.revealFile(transfer) } label: { Image(systemName: "folder") }
                                 .buttonStyle(.plain).help("Показать в Finder").accessibilityLabel("Показать в Finder")
                         }
-                    } else if transfer.outgoing {
+                    } else if transfer.outgoing && !transfer.terminal {
                         Button(transfer.status == "paused" ? "Продолжить" : "Пауза") {
                             Task { await model.fileAction(transfer.status == "paused" ? "resume-file" : "pause-file", transfer: transfer) }
+                        }.disabled(!model.ready || model.busyFiles.contains(transfer.id))
+                        Button("Отменить", role: .destructive) {
+                            Task { await model.fileAction("cancel-file", transfer: transfer) }
                         }.disabled(!model.ready || model.busyFiles.contains(transfer.id))
                     }
                     Spacer()
@@ -439,6 +475,14 @@ struct FileCard: View {
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
                 .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.quaternary, lineWidth: 1))
                 .help(transfer.sha256.isEmpty ? "SHA-256 вычисляется" : "SHA-256: " + transfer.sha256)
+                .contextMenu {
+                    if transfer.finished {
+                        Button("Копировать файл") { model.copyFile(transfer) }
+                        Button("Показать в Finder") { model.revealFile(transfer) }
+                    }
+                    Divider()
+                    Button("Удалить на этом Mac…", role: .destructive) { model.deleteFileTarget = transfer }
+                }
             if !transfer.outgoing && !wide { Spacer(minLength: 50) }
         }
     }

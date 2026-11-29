@@ -65,6 +65,13 @@ func TestChunkedFileTransfer(t *testing.T) {
 	if _, e = time.Parse(time.RFC3339Nano, r.CompletedAt); e != nil {
 		t.Fatalf("sender completion timestamp: %q", r.CompletedAt)
 	}
+	if e = a.FileAction(r.ID, "cancel"); e != nil {
+		t.Fatal(e)
+	}
+	rowsAfterCancel, e := a.Files("")
+	if e != nil || len(rowsAfterCancel) != 1 || rowsAfterCancel[0].Status != "delivered" {
+		t.Fatal("completed transfer changed after cancel", rowsAfterCancel, e)
+	}
 	rows, e := b.Files(a.Host.ID().String())
 	if e != nil || len(rows) != 1 {
 		t.Fatal(rows, e)

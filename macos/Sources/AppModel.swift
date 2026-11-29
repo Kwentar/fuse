@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published var showContactTransfers = false
     @Published var showRelayComposer = false
     @Published var showRelays = false
+    @Published var deleteMessageTarget: ChatEvent?
+    @Published var deleteFileTarget: Transfer?
     @Published var relays: [String] = []
     @Published var busyRelays = false
     let core: CoreBridge
@@ -185,7 +187,7 @@ final class AppModel: ObservableObject {
                 } else { uploadRate = 0; downloadRate = 0 }
                 lastCounters = (now, counters.uploaded, counters.downloaded)
             }
-            transfers = newFiles
+            transfers = newFiles.filter { !($0.hidden ?? false) }
             ready = true
             connectionError = nil
             try queue.activate()
@@ -341,7 +343,7 @@ final class AppModel: ObservableObject {
             } else { response = alert.runModal() }
             guard response == .alertFirstButtonReturn else { return }
         }
-        let hasCurrentBatch = transfers.contains { $0.peerID == peer && !$0.finished } || queue.staged.contains { $0.peerID == peer }
+        let hasCurrentBatch = transfers.contains { $0.peerID == peer && !$0.terminal } || queue.staged.contains { $0.peerID == peer }
         if !hasCurrentBatch { batchStarted[peer] = ISO8601DateFormatter().string(from: Date()) }
         await queue.stage(urls, peer: peer)
         notice = "Добавлено файлов: \(queue.importCount). Остальные ждут свободного места в очереди."
@@ -370,11 +372,11 @@ final class AppModel: ObservableObject {
         return true
     }
     func batchAction(_ action: String, ids: Set<String>? = nil, peer: String? = nil) async {
-        let pause = action == "pause-files"
-        queue.setPaused(pause, ids: ids, peer: peer)
+        if action == "cancel-files" { queue.cancel(ids: ids, peer: peer) }
+        else { queue.setPaused(action == "pause-files", ids: ids, peer: peer) }
         do { transfers = try await core.call(["files"]).checked().decode(Transfer.self) }
         catch { self.error = error.localizedDescription; return }
-        let selected = transfers.filter { $0.outgoing && !$0.finished && (ids == nil || ids!.contains($0.fileID)) && (peer == nil || $0.peerID == peer) }.map(\.fileID)
+        let selected = transfers.filter { $0.outgoing && !$0.terminal && (ids == nil || ids!.contains($0.fileID)) && (peer == nil || $0.peerID == peer) }.map(\.fileID)
         var failures: [String] = []
         for offset in stride(from: 0, to: selected.count, by: 128) {
             let chunk = Array(selected[offset..<min(offset + 128, selected.count)])
@@ -457,6 +459,49 @@ final class AppModel: ObservableObject {
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+    func deleteMessage(_ event: ChatEvent) async {
+        let transient = transientMessages.contains { $0.id == event.id }
+        if transient {
+            transientMessages.removeAll { $0.id == event.id }
+            do { try persistTransient() } catch { self.error = error.localizedDescription }
+        }
+        do {
+            _ = try await core.call(["delete-message", event.messageID]).checked()
+        } catch {
+            if !transient { self.error = error.localizedDescription; return }
+        }
+        messages.removeAll { $0.id == event.id }
+        await refresh()
+    }
+    func deleteFile(_ transfer: Transfer, deleteLocal: Bool) async {
+        do {
+            var args = ["--", "delete-file", transfer.fileID]
+            if deleteLocal { args.append("--delete-local") }
+            _ = try await core.call(args).checked()
+            transfers.removeAll { $0.fileID == transfer.fileID }
+            await refresh()
+        } catch {
+            self.error = error.localizedDescription
+            await refresh()
+        }
+    }
+    func copyMessage(_ event: ChatEvent) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(event.message.text, forType: .string)
+        notice = "Сообщение скопировано"
+    }
+    func copyFile(_ transfer: Transfer) {
+        guard let url = localFileURL(transfer), FileManager.default.fileExists(atPath: url.path) else {
+            error = "Локальный файл не найден. Возможно, он был перемещён или удалён."
+            return
+        }
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.writeObjects([url as NSURL]) else {
+            error = "Не удалось скопировать файл в буфер обмена."
+            return
+        }
+        notice = "Файл скопирован — можно вставить в Finder"
     }
     func copyID(_ id: String? = nil) {
         NSPasteboard.general.clearContents()

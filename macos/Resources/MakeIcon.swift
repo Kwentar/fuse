@@ -6,13 +6,24 @@ for pixels in [16,32,64,128,256,512,1024] {
     rep.size = NSSize(width:1024,height:1024)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep:rep)
-    let rect=NSRect(x:80,y:80,width:864,height:864)
-    let shape=NSBezierPath(roundedRect:rect,xRadius:194,yRadius:194)
-    NSGradient(starting:NSColor(srgbRed:0.20,green:0.60,blue:0.51,alpha:1),ending:NSColor(srgbRed:0.07,green:0.32,blue:0.29,alpha:1))!.draw(in:shape,angle:270)
-    if let symbol=NSImage(systemSymbolName:"bubble.left.and.bubble.right.fill",accessibilityDescription:nil) {
-        let config=NSImage.SymbolConfiguration(pointSize:460,weight:.medium).applying(.init(paletteColors:[.white]))
-        symbol.withSymbolConfiguration(config)?.draw(in:NSRect(x:255,y:270,width:514,height:484))
+    let rect=NSRect(x:64,y:64,width:896,height:896)
+    let shape=NSBezierPath(roundedRect:rect,xRadius:204,yRadius:204)
+    let graphite=NSColor(srgbRed:0.075,green:0.070,blue:0.085,alpha:1)
+    let graphiteLight=NSColor(srgbRed:0.18,green:0.16,blue:0.17,alpha:1)
+    NSGradient(starting:graphiteLight,ending:graphite)!.draw(in:shape,angle:135)
+    let orange=NSColor(srgbRed:1.00,green:0.42,blue:0.10,alpha:1)
+    let amber=NSColor(srgbRed:1.00,green:0.67,blue:0.28,alpha:1)
+    let ring=NSBezierPath(ovalIn:NSRect(x:194,y:194,width:636,height:636))
+    ring.lineWidth=28
+    NSGradient(starting:amber,ending:orange)!.draw(in:NSBezierPath(ovalIn:NSRect(x:236,y:236,width:552,height:552)),angle:315)
+    NSColor(srgbRed:0.09,green:0.08,blue:0.09,alpha:1).setFill()
+    NSBezierPath(ovalIn:NSRect(x:260,y:260,width:504,height:504)).fill()
+    if let symbol=NSImage(systemSymbolName:"dot.radiowaves.left.and.right",accessibilityDescription:nil) {
+        let config=NSImage.SymbolConfiguration(pointSize:390,weight:.semibold).applying(.init(paletteColors:[amber]))
+        symbol.withSymbolConfiguration(config)?.draw(in:NSRect(x:222,y:338,width:580,height:348))
     }
+    orange.withAlphaComponent(0.35).setStroke()
+    ring.stroke()
     NSGraphicsContext.restoreGraphicsState()
     image.addRepresentation(rep)
 }

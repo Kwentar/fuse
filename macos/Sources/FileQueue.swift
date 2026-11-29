@@ -58,6 +58,7 @@ final class FileQueue: ObservableObject {
     private var enabled = false
     private var worker: Task<Void, Never>?
     private var inFlight: String?
+    private var cancelled = Set<String>()
 
     init(core: CoreBridge) { self.core = core }
     func activate() throws {
@@ -66,10 +67,15 @@ final class FileQueue: ObservableObject {
             if FileManager.default.fileExists(atPath: path.path) {
                 staged = try JSONDecoder().decode([StagedFile].self, from: Data(contentsOf: path))
             }
+            let cancelledPath = core.profile.appendingPathComponent("macos-cancelled.json")
+            if FileManager.default.fileExists(atPath: cancelledPath.path) {
+                cancelled = Set(try JSONDecoder().decode([String].self, from: Data(contentsOf: cancelledPath)))
+            }
             loaded = true
         }
         enabled = true
         kick()
+        Task { await self.reconcileCancelled() }
     }
     func suspend() { enabled = false; worker?.cancel() }
     func stage(_ urls: [URL], peer: String) async {
@@ -96,6 +102,27 @@ final class FileQueue: ObservableObject {
         }
         do { try persist(); kick() } catch { issues.append(error.localizedDescription) }
     }
+    func cancel(ids: Set<String>? = nil, peer: String? = nil) {
+        let targets = ids ?? Set(staged.filter { peer == nil || $0.peerID == peer }.map(\.id))
+        guard !targets.isEmpty else { return }
+        cancelled.formUnion(targets)
+        do { try persistCancelled() } catch { issues.append(error.localizedDescription); return }
+        let old = staged
+        staged.removeAll { targets.contains($0.id) }
+        do { try persist() } catch { staged = old; issues.append(error.localizedDescription) }
+        kick()
+    }
+    private func reconcileCancelled() async {
+        for id in cancelled.sorted() {
+            do {
+                _ = try await core.call(["cancel-file", id]).checked()
+                cancelled.remove(id)
+            } catch { continue }
+        }
+        if !cancelled.isEmpty || FileManager.default.fileExists(atPath: core.profile.appendingPathComponent("macos-cancelled.json").path) {
+            do { try persistCancelled() } catch { issues.append(error.localizedDescription) }
+        }
+    }
     private func kick() {
         guard enabled, worker == nil else { return }
         worker = Task { [weak self] in
@@ -109,6 +136,11 @@ final class FileQueue: ObservableObject {
                     let reply = try await self.core.call(["--", "queue-file", item.peerID, item.path, item.id]).checked()
                     let record = try reply.decode(Transfer.self).first
                     guard record?.fileID == item.id else { throw CoreFailure(message: "IPC_RESULT_UNKNOWN") }
+                    if self.cancelled.contains(item.id) {
+                        _ = try await self.core.call(["cancel-file", item.id]).checked()
+                        self.cancelled.remove(item.id)
+                        try self.persistCancelled()
+                    }
                     if self.staged.first(where: { $0.id == item.id })?.paused == true {
                         _ = try await self.core.call(["pause-file", item.id]).checked()
                     }
@@ -132,6 +164,9 @@ final class FileQueue: ObservableObject {
     }
     private func persist() throws {
         try PrivateJSON.write(JSONEncoder().encode(staged), directory: core.profile, name: "macos-staging.json")
+    }
+    private func persistCancelled() throws {
+        try PrivateJSON.write(JSONEncoder().encode(cancelled.sorted()), directory: core.profile, name: "macos-cancelled.json")
     }
 }
 

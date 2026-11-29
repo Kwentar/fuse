@@ -84,5 +84,12 @@ struct BridgeTests {
         try require(persisted.count==1010 && persisted.allSatisfy(\.paused),"batch pause not persisted")
         try require(Set(persisted.map(\.id))==Set(staged.map(\.id)),"IDs changed on pause")
         print("PASS: 1010 mixed file paths, folder flattening, symlink skip, durable UUID staging and batch pause")
+        let cancelledID=staged[0].id
+        await queue.cancel(ids:[cancelledID])
+        let afterCancel=await queue.staged
+        try require(afterCancel.count==1009 && !afterCancel.contains{$0.id==cancelledID},"staged cancellation did not remove exactly one file")
+        let cancelled=try JSONDecoder().decode([String].self,from:Data(contentsOf:stagingDir.appendingPathComponent("macos-cancelled.json")))
+        try require(cancelled==[cancelledID],"durable cancel marker missing")
+        print("PASS: staged cancellation removes only selected item and persists its cancel marker")
     }
 }
