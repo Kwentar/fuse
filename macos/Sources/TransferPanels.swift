@@ -3,6 +3,36 @@ import AppKit
 import AVFoundation
 import ImageIO
 
+@MainActor
+final class ThumbnailStore {
+    static let shared = ThumbnailStore()
+    private let cache = NSCache<NSString, NSImage>()
+    private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private init() {
+        cache.countLimit = 256
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+    func image(for transfer: Transfer, size: CGFloat) async -> NSImage? {
+        guard let path = transfer.localPath else { return nil }
+        let key = "\(path)#\(Int(size))"
+        let cacheKey = key as NSString
+        if let cached = cache.object(forKey: cacheKey) { return cached }
+        if let task = inFlight[key] { return await task.value }
+        let task: Task<NSImage?, Never> = Task.detached(priority: .utility) {
+            guard FileManager.default.fileExists(atPath: path),
+                  let image = FileThumbnail.generateThumbnail(url: URL(fileURLWithPath: path), size: size) else { return nil }
+            return NSImage(cgImage: image, size: NSSize(width: size, height: size))
+        }
+        inFlight[key] = task
+        let generated = await task.value
+        inFlight.removeValue(forKey: key)
+        if let generated {
+            cache.setObject(generated, forKey: cacheKey, cost: Int(size * size * 4))
+        }
+        return generated
+    }
+}
+
 struct FileThumbnail: View {
     let transfer: Transfer
     let size: CGFloat
@@ -38,17 +68,13 @@ struct FileThumbnail: View {
 
     private func loadThumbnail() async {
         image = nil
-        guard let path = transfer.localPath else { return }
-        guard FileManager.default.fileExists(atPath: path) else { return }
-        let url = URL(fileURLWithPath: path)
-        let thumbnail = await Task.detached(priority: .utility) { Self.generateThumbnail(url: url, size: size) }.value
-        guard let thumbnail, !Task.isCancelled else { return }
-        await MainActor.run {
-            image = NSImage(cgImage: thumbnail, size: NSSize(width: size, height: size))
-        }
+        guard transfer.localPath != nil else { return }
+        let generated = await ThumbnailStore.shared.image(for: transfer, size: size)
+        guard let generated, !Task.isCancelled else { return }
+        image = generated
     }
 
-    private nonisolated static func generateThumbnail(url: URL, size: CGFloat) -> CGImage? {
+    nonisolated static func generateThumbnail(url: URL, size: CGFloat) -> CGImage? {
         let ext = url.pathExtension.lowercased()
         let pixelSize = max(128, size * 2)
         if ["jpg", "jpeg", "png", "gif", "heic", "webp", "tif", "tiff", "bmp"].contains(ext) {

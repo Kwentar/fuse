@@ -1,5 +1,16 @@
 # Журнал проверок Fuse
 
+<a id="run-scroll-performance-20261127"></a>
+## RUN-2026-11-27-006 — Производительность скроллинга macOS
+
+Источник: [REQ-2026-11-27-SCROLL-PERFORMANCE](REQUESTS.md#req-scroll-performance-20261127), TASK-MAC-005. База `16a62d1` с локальными изменениями до итогового commit/push.
+
+- Найдены периодические Published-замены неизменённых массивов, NSDataDetector в body и отсутствие общего thumbnail cache. Добавлены Equatable для NodeStatus/составных типов, conditional assignment, LRU до 500 текстов, NSCache до 256 изображений/64 МиБ и shared in-flight tasks.
+- `scripts/test-macos-ui.sh` — PASS; новый тест создаёт PNG, генерирует thumbnail и подтверждает, что второй вызов возвращает тот же NSImage по identity. Прежние await warnings в тестах не влияют на результат.
+- `GO=... scripts/build-macos.sh` — PASS, подпись проверена. Перед установкой 0 незавершённых передач; прежняя `.app` сохранена локально, профиль не заменялся. Новая сборка установлена и запущена из `/Applications/Fuse.app`.
+
+Не измерялись FPS/Time Profiler и не проводился ручной скроллинг длинной истории. Поэтому зафиксировано устранение конкретных структурных причин, а не доказанное отсутствие любых рывков. TASK-MAC-005 остаётся для пользовательской приёмки.
+
 <a id="run-mac-ux-complete-20261127"></a>
 ## RUN-2026-11-27-005 — Выбранные macOS-функции
 

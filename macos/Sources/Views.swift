@@ -337,23 +337,38 @@ private struct TimelineItem: Identifiable {
     let file: Transfer?
 }
 
-struct LinkText: View {
-    let text: String
-    private var attributed: AttributedString {
+private final class CachedLinkedText {
+    let value: AttributedString
+    init(_ value: AttributedString) { self.value = value }
+}
+private enum LinkedTextRenderer {
+    private static let cache: NSCache<NSString, CachedLinkedText> = {
+        let cache = NSCache<NSString, CachedLinkedText>()
+        cache.countLimit = 500
+        return cache
+    }()
+    static func render(_ text: String) -> AttributedString {
+        let key = text as NSString
+        if let cached = cache.object(forKey: key) { return cached.value }
         var result = AttributedString(text)
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        detector.matches(in: text, range: range).forEach { match in
-            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                  let target = Range(match.range, in: result) else { return }
-            result[target].link = url
-            result[target].foregroundColor = accent
-            result[target].underlineStyle = .single
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            detector.matches(in: text, range: range).forEach { match in
+                guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                      let target = Range(match.range, in: result) else { return }
+                result[target].link = url
+                result[target].foregroundColor = accent
+                result[target].underlineStyle = .single
+            }
         }
+        cache.setObject(CachedLinkedText(result), forKey: key)
         return result
     }
+}
+struct LinkText: View {
+    let text: String
     var body: some View {
-        Text(attributed).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Text(LinkedTextRenderer.render(text)).font(.system(size: 14)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 }
 

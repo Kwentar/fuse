@@ -178,18 +178,22 @@ final class AppModel: ObservableObject {
             async let files = core.call(["files"])
             let newState = try await state.checked().decode(NodeStatus.self).first
             let newFiles = try await files.checked().decode(Transfer.self)
-            status = newState
+            if status != newState { status = newState }
             if let counters = newState?.transfers {
                 let now = Date()
+                var nextUpload = 0.0, nextDownload = 0.0
                 if let previous = lastCounters, now.timeIntervalSince(previous.0) > 0, counters.uploaded >= previous.1, counters.downloaded >= previous.2 {
-                    uploadRate = Double(counters.uploaded - previous.1) / now.timeIntervalSince(previous.0)
-                    downloadRate = Double(counters.downloaded - previous.2) / now.timeIntervalSince(previous.0)
-                } else { uploadRate = 0; downloadRate = 0 }
+                    nextUpload = Double(counters.uploaded - previous.1) / now.timeIntervalSince(previous.0)
+                    nextDownload = Double(counters.downloaded - previous.2) / now.timeIntervalSince(previous.0)
+                }
+                if uploadRate != nextUpload { uploadRate = nextUpload }
+                if downloadRate != nextDownload { downloadRate = nextDownload }
                 lastCounters = (now, counters.uploaded, counters.downloaded)
             }
-            transfers = newFiles.filter { !($0.hidden ?? false) }
-            ready = true
-            connectionError = nil
+            let visibleFiles = newFiles.filter { !($0.hidden ?? false) }
+            if transfers != visibleFiles { transfers = visibleFiles }
+            if !ready { ready = true }
+            if connectionError != nil { connectionError = nil }
             try queue.activate()
             if let peer {
                 let events = try await core.call(["history", peer, "--limit", String(historyLimit)]).checked().decode(ChatEvent.self)
@@ -197,13 +201,19 @@ final class AppModel: ObservableObject {
                 let previous = transientMessages.count
                 transientMessages.removeAll { known.contains($0.id) }
                 if previous != transientMessages.count { try persistTransient() }
-                if peer == selectedID { messages = events + transientMessages.filter { $0.peerID == peer } }
+                if peer == selectedID {
+                    let visible = events + transientMessages.filter { $0.peerID == peer }
+                    if messages != visible { messages = visible }
+                }
             }
         } catch {
             // Keep visible history, but never retain a stale connected badge.
-            ready = false
-            uploadRate = 0; downloadRate = 0; lastCounters = nil
-            connectionError = error.localizedDescription
+            if ready { ready = false }
+            if uploadRate != 0 { uploadRate = 0 }
+            if downloadRate != 0 { downloadRate = 0 }
+            lastCounters = nil
+            let message = error.localizedDescription
+            if connectionError != message { connectionError = message }
         }
     }
     func select(_ peer: String?) {
@@ -217,7 +227,10 @@ final class AppModel: ObservableObject {
         guard let peer else { return }
         do {
             let events = try await core.call(["history", peer, "--limit", String(historyLimit)]).checked().decode(ChatEvent.self)
-            if peer == selectedID { messages = events + transientMessages.filter { $0.peerID == peer && !Set(events.map(\.id)).contains($0.id) } }
+            if peer == selectedID {
+                let visible = events + transientMessages.filter { $0.peerID == peer && !Set(events.map(\.id)).contains($0.id) }
+                if messages != visible { messages = visible }
+            }
         } catch { self.error = error.localizedDescription }
     }
     func loadOlder() async { historyLimit += 100; await refreshSelection() }

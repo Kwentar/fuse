@@ -32,7 +32,7 @@ struct Route: Decodable, Equatable {
     var connected: Bool { stage == "connected" && ["lan", "direct", "relay"].contains(route) }
 }
 
-struct NodeStatus: Decodable {
+struct NodeStatus: Decodable, Equatable {
     let peerID: String
     let state: String
     let bootstrap: String
@@ -49,11 +49,11 @@ struct NodeStatus: Decodable {
         case state, bootstrap, dht, reservations, publication, connections, routes, config, transfers
     }
 }
-struct TransferCounters: Decodable {
+struct TransferCounters: Decodable, Equatable {
     let uploaded: Int64
     let downloaded: Int64
 }
-struct NodeConfig: Decodable {
+struct NodeConfig: Decodable, Equatable {
     let smartRouting: Bool
     let allowPrivate: Bool
     enum CodingKeys: String, CodingKey { case smartRouting = "smart_routing", allowPrivate = "allow_private_addresses" }

@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import AppKit
 
 @main
 struct BridgeTests {
@@ -91,5 +92,19 @@ struct BridgeTests {
         let cancelled=try JSONDecoder().decode([String].self,from:Data(contentsOf:stagingDir.appendingPathComponent("macos-cancelled.json")))
         try require(cancelled==[cancelledID],"durable cancel marker missing")
         print("PASS: staged cancellation removes only selected item and persists its cancel marker")
+        let media=dir.appendingPathComponent("thumbnail.png")
+        let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:64,pixelsHigh:64,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:bitmap)
+        NSColor.orange.setFill();NSBezierPath(ovalIn:NSRect(x:0,y:0,width:64,height:64)).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        try bitmap.representation(using:.png,properties:[:])!.write(to:media)
+        let mediaJSON=try JSONSerialization.data(withJSONObject:["file_id":"550e8400-e29b-41d4-a716-446655440009","peer_id":"peer","name":"thumbnail.png","size":1,"progress":1,"sha256":"","direction":"in","status":"stored","path":media.path,"time":"2026-11-04T12:00:00Z"])
+        let mediaTransfer=try JSONDecoder().decode(Transfer.self,from:mediaJSON)
+        let thumbnails=await ThumbnailStore.shared
+        let first=await thumbnails.image(for:mediaTransfer,size:32)
+        let second=await thumbnails.image(for:mediaTransfer,size:32)
+        try require(first != nil && first === second,"thumbnail cache did not reuse the same image")
+        print("PASS: thumbnail generation and shared cache reuse")
     }
 }
