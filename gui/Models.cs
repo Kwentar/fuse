@@ -96,14 +96,18 @@ sealed class CoreClient {
             RedirectStandardInput=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8 };
     }
     public async Task<CoreReply> Call(string input,params string[] args) {
-        using(var process=Process.Start(StartInfo(args))) {
+        using(var process=await Task.Run(()=>Process.Start(StartInfo(args)))) {
             Task<string> output=process.StandardOutput.ReadToEndAsync(), error=process.StandardError.ReadToEndAsync();
             if(input!=null){byte[] bytes=Encoding.UTF8.GetBytes(input);await process.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);}
             process.StandardInput.Close();
             var wait=Task.Run(()=>process.WaitForExit());
             if(await Task.WhenAny(wait,Task.Delay(45000))!=wait){try{process.Kill();}catch(InvalidOperationException){}throw new IOException("IPC_RESULT_UNKNOWN: проверьте историю и очередь перед повтором.");}
             var result=new CoreReply();var text=await output;var diagnostic=await error;
-            foreach(string line in text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries))result.Rows.Add(Data.Serializer().Deserialize<Dictionary<string,object>>(line));
+            result.Rows=await Task.Run(()=>{
+                var serializer=Data.Serializer();
+                return text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line=>serializer.Deserialize<Dictionary<string,object>>(line)).ToList();
+            });
             if(process.ExitCode!=0)result.Error=String.IsNullOrWhiteSpace(diagnostic)?"Ошибка ядра ("+process.ExitCode+")":diagnostic.Trim();
             return result;
         }

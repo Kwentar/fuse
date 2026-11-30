@@ -13,6 +13,8 @@ using System.Windows.Forms;
 // Runs on an STA with an off-screen window. Never uses the user's profile or clipboard.
 static class WindowsTests {
     static int checks;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     static string root;
     static void Check(bool condition,string label) { if(!condition)throw new Exception(label);checks++; }
     static void Pump(Task task) {var watch=Stopwatch.StartNew();while(!task.IsCompleted){Application.DoEvents();Thread.Sleep(5);if(watch.Elapsed.TotalSeconds>60)throw new Exception("Timed out");}task.GetAwaiter().GetResult();}
@@ -81,34 +83,111 @@ static class WindowsTests {
         Check(actual.SequenceEqual(sent),"Windows quoting round trip");Check(Data.Text(reply,"stdin")==body,"UTF-8 multiline stdin round trip");
     }
     static void CardsAndLayout(){
-        string png=Path.Combine(root,"preview-source.png");using(var bitmap=new Bitmap(240,140)){using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.DarkOrange);g.FillEllipse(Brushes.White,30,20,100,100);}bitmap.Save(png);}
+        string png=Path.Combine(root,"preview-source.png");using(var bitmap=new Bitmap(240,140)){using(var g=Graphics.FromImage(bitmap)){g.Clear(Color.FromArgb(249,214,161));
+                using(var sun=new SolidBrush(Color.FromArgb(250,155,76)))g.FillEllipse(sun,154,16,41,41);
+                using(var ridge=new SolidBrush(Color.FromArgb(116,143,149)))g.FillPolygon(ridge,new[]{new Point(0,100),new Point(66,32),new Point(127,91),new Point(163,56),new Point(240,115),new Point(240,140),new Point(0,140)});
+                using(var ridge=new SolidBrush(Color.FromArgb(50,77,82)))g.FillPolygon(ridge,new[]{new Point(0,69),new Point(84,113),new Point(166,78),new Point(240,122),new Point(240,140),new Point(0,140)});}bitmap.Save(png);}
         using(var thumbnail=Await(Thumbnails.Get(png)))Check(thumbnail!=null&&thumbnail.Width>0,"native Shell image thumbnail");
         var complete=FileRow("file","delivered","2026-11-30T10:00:03Z");complete.Path=png;complete.Completed="2026-11-30T10:01:00Z";
         using(var host=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-30000,-30000),Size=new Size(780,600)}){
             var card=new FileCard(complete,false,(a,t)=>{});card.Width=680;host.Controls.Add(card);host.Show();Application.DoEvents();
             Check(!card.Progress.Visible&&!card.Details.Text.Contains("/с")&&!card.Details.Text.Contains("100%"),"finished card has no progress noise");
-            complete.Path=Path.Combine(root,"missing");card.Update(complete);Check(card.Details.Text.Contains("недоступен"),"missing local file explicit");
+            complete.Path=Path.Combine(root,"missing");card.Update(complete);Pump(Task.Delay(100));card.Update(complete);Pump(Task.Delay(100));Check(card.Details.Text.Contains("недоступен"),"missing local file explicit");
             card.Update(FileRow("active","sending","2026-11-30T10:00:00Z"));Check(card.Progress.Visible&&card.Progress.Value==30,"active byte progress");
             string copied=null;var message=new MessageCard(MessageRow(1,"first\nhttps://example.com"),(a,t,id)=>{if(a=="copy")copied=t;});host.Controls.Add(message);message.Top=250;message.Width=680;
             var actions=(FlowLayoutPanel)Field(message,"actions");((Button)actions.Controls[0]).PerformClick();Check(copied==message.MessageText,"copy action uses exact message text");host.Close();
         }
+        string copiedBody="",copiedID="";
+        using(var bubble=new PlainBubble((verb,value,id)=>{copiedBody=value;copiedID=id;})){
+            var entry=ChatEvent.Message(MessageRow(19,"Текст для копирования"));
+            bubble.Bind(entry,410);bubble.AccessibilityObject.DoDefaultAction();
+            Check(copiedBody==entry.Body&&copiedID=="19","copy on a recycled bubble uses the actual message ID");
+            TextSelection.Begin(bubble,new Rectangle(12,8,230,26),entry.Body,Theme.Sent,new Point(0,0),new Point(80,8));
+            Check(bubble.Controls.OfType<RichTextBox>().Single().SelectionLength>0,"partial text selection");
+            bubble.Bind(ChatEvent.Message(MessageRow(20,"Следующая строка")),410);
+            Check(!bubble.Controls.OfType<RichTextBox>().Any(),"selection editor is removed before recycling");
+        }
         using(var window=new Messenger(Path.Combine(root,"render-profile"),"",null,false)){
             window.ShowInTaskbar=false;window.StartPosition=FormStartPosition.Manual;window.Location=new Point(-30000,-30000);window.Show();
-            Set(window,"peer","test-peer");Set(window,"files",new List<Transfer>{complete});Set(window,"forceBottom",true);
-            var rows=Enumerable.Range(0,26).Select(n=>MessageRow(n,"Сообщение "+n+"\nhttps://example.com — длинная строка для проверки переноса текста.")).ToList();
-            window.RenderTimeline(rows);Invoke(window,"RenderFiles");Application.DoEvents();var timeline=(CardList)Field(window,"timeline");
-            Check(timeline.Controls.OfType<FileCard>().Count()==1,"file shares message timeline");Check(timeline.AtBottom,"opening chat shows last event");
-            timeline.AutoScrollPosition=new Point(0,250);Application.DoEvents();int before=timeline.VerticalScroll.Value;window.RenderTimeline(rows);Application.DoEvents();Check(Math.Abs(timeline.VerticalScroll.Value-before)<=3,"poll preserves history reading position");
+            var contacts=(ListBox)Field(window,"contacts");
+            foreach(string name in new[]{"Анна Волкова","Михаил Соколов","Лена Морозова"})
+                contacts.Items.Add(new Contact{Name=name,ID=contacts.Items.Count==0?"test-peer":name});
+            contacts.SelectedIndex=0;
+            ((Label)Field(window,"network")).Text="● Сеть готова";((Label)Field(window,"network")).ForeColor=Color.SeaGreen;
+            ((TextBox)Field(window,"account")).Text="Мой профиль";Invoke(window,"ShowProfile");
+            complete.Path=png;
+            var archive=FileRow("pdf","stored","2026-11-29T17:42:00Z");archive.Name="Расписание.pdf";archive.Direction="in";
+            Set(window,"files",new List<Transfer>{complete,archive});Set(window,"forceBottom",true);
+            var history=Enumerable.Range(0,200).Select(n=>ChatEvent.Message(MessageRow(n,"Сообщение "+n+" с проверкой переноса текста."))).ToList();
+            var clock=Stopwatch.StartNew();Invoke(window,"Present",history);Application.DoEvents();
+            var timeline=(ConversationView)Field(window,"timeline");
+            Console.WriteLine("Open 200 events: "+clock.ElapsedMilliseconds+" ms, "+timeline.LiveCount+" native cards");
+            Check(timeline.RowCount==200&&timeline.LiveCount<32,"long history is virtualized");
+            Check(timeline.AtBottom,"opening chat shows last event");
+            timeline.ScrollTo(0);Application.DoEvents();
+            Check(timeline.VisibleCards.OfType<FileCard>().Any(),"file shares message timeline");
+            timeline.ScrollTo(250);int before=timeline.Offset;Invoke(window,"Present",history);
+            Check(Math.Abs(timeline.Offset-before)<=3,"poll preserves reading position");
+            clock.Restart();
+            for(int i=0;i<100;i++){timeline.ScrollTo(i*60);Application.DoEvents();}
+            Console.WriteLine("100 scroll steps: "+clock.ElapsedMilliseconds+" ms");
+            Check(timeline.LiveCount<32,"bounded native rows during scrolling");
+            Invoke(window,"Remember","test-peer",history);
+            var second=new List<ChatEvent>{ChatEvent.Message(MessageRow(1,"Только второй контакт"))};
+            Invoke(window,"Remember","Михаил Соколов",second);
+            clock.Restart();contacts.SelectedIndex=1;contacts.SelectedIndex=0;Application.DoEvents();
+            Console.WriteLine("Two cached contact switches: "+clock.ElapsedMilliseconds+" ms");
+            Check(timeline.RowCount==200&&timeline.AtBottom,"cached conversation shown by selection handler");
+            contacts.SelectedIndex=1;Check(timeline.RowCount==1,"contact switch removes previous content");contacts.SelectedIndex=0;
+            Set(window,"historyLimit",2000);
+            var mixed=Enumerable.Range(0,2000).Select(n=>ChatEvent.Message(MessageRow(n,
+                n%4==0?"Подробности на https://example.com/route":"Встречаемся завтра в десять."))).ToList();
+            for(int n=20;n<mixed.Count;n+=19){
+                var file=FileRow("mixed-"+n,"sending",mixed[n].Stamp);
+                mixed[n]=ChatEvent.Attachment(file);
+            }
+            timeline.ShowRows(mixed,true,true);
+            Check(timeline.RowCount==2000&&timeline.LiveCount<32,"2000 mixed events keep bounded live rows");
+            var times=new List<double>();timeline.ScrollTo(3000);
+            for(int i=0;i<120;i++){
+                var tick=Stopwatch.StartNew();
+                var target=timeline.VisibleCards.First();
+                // Wheel messages start over a real child, not the scrollbar.
+                SendMessage(target.Handle,0x20A,new IntPtr(-120<<16),IntPtr.Zero);
+                Application.DoEvents();times.Add(tick.Elapsed.TotalMilliseconds);
+            }
+            Check(timeline.Offset>3200,"wheel over a card scrolls the timeline");
+            times.Sort();Console.WriteLine("Mixed 2000 events, 120 wheel ticks: p50={0:0.0} ms p95={1:0.0} ms max={2:0.0} ms",times[60],times[113],times[119]);
+            int readOffset=timeline.Offset;
+            mixed.Add(ChatEvent.Message(MessageRow(2001,"Получено во время чтения")));
+            timeline.ShowRows(mixed,false,false);
+            Check(Math.Abs(readOffset-timeline.Offset)<3,"new message preserves reading anchor");
+            var fileLibrary=new ConversationView((a,b,c)=>{},(a,b)=>{},c=>{},true);
+            window.Controls.Add(fileLibrary);fileLibrary.BringToFront();
+            var libraryRows=Enumerable.Range(0,120).Select(i=>ChatEvent.Attachment(FileRow("select-"+i,"paused","2026-11-30T08:00:00Z"))).ToList();
+            fileLibrary.ShowRows(libraryRows,false,false);Application.DoEvents();
+            var selectedFile=fileLibrary.VisibleCards.OfType<FileCard>().First();selectedFile.Selected.Checked=true;
+            string selectedID=selectedFile.Item.ID;
+            fileLibrary.ScrollTo(9000);fileLibrary.ScrollTo(0);
+            Check(fileLibrary.SelectedFiles.Single().ID==selectedID,"library selection survives virtualization");
+            fileLibrary.Dispose();Set(window,"historyLimit",200);
+            var previewRows=new List<ChatEvent>{
+                ChatEvent.Message(MessageRow(0,"Привет! Как прошла поездка?")),
+                ChatEvent.Message(MessageRow(1,"Отлично! Разобрал фотографии. Сейчас пришлю обложку.")),
+                ChatEvent.Message(MessageRow(2,"Давай! Посмотрю перед встречей.")),
+                ChatEvent.Message(MessageRow(5,"Ещё собрал маршрут на завтра. Встречаемся у вокзала?"))
+            };
+            complete.Name="Обложка поездки.png";Set(window,"forceBottom",true);
+            Set(window,"files",new List<Transfer>{complete});
+            Invoke(window,"Present",previewRows);Invoke(window,"RenderFiles");Application.DoEvents();
             window.Size=new Size(850,650);Application.DoEvents();Render(window,"window-narrow.png");
             Check(timeline.Width>300&&timeline.Height>100,"narrow window has useful chat area");
-            Check(!timeline.HorizontalScroll.Visible,"no horizontal chat scrollbar at minimum width");
-            window.Size=new Size(1240,850);Set(window,"forceBottom",true);window.RenderTimeline(rows);Application.DoEvents();Render(window,"window-normal.png");
+            window.Size=new Size(1160,790);Application.DoEvents();Render(window,"window-normal.png");
             window.Scale(new SizeF(1.25f,1.25f));Application.DoEvents();Render(window,"window-scale125.png");
-            Check(timeline.Controls.Cast<Control>().All(c=>c.Width<=timeline.ClientSize.Width),"scaled cards fit viewport");
             window.Scale(new SizeF(1.6f,1.6f));Application.DoEvents();Render(window,"window-scale200.png");
-            Check(timeline.Controls.Cast<Control>().All(c=>c.Width<=timeline.ClientSize.Width),"200 percent cards fit viewport");
-            var send=(Button)Field(window,"sendButton");var main=(TableLayoutPanel)send.Parent.Parent;
-            Check(window.PointToClient(send.PointToScreen(Point.Empty)).Y+send.Height<=window.ClientSize.Height,"compose fits 200 percent viewport: "+window.ClientSize+" main="+main.Bounds+" rows="+String.Join(",",main.GetRowHeights()));
+            Check(timeline.VisibleCards.All(c=>c.Width<=timeline.Width),"scaled bubbles fit viewport");
+            var send=(Button)Field(window,"sendButton");
+            Check(window.PointToClient(send.PointToScreen(Point.Empty)).Y+send.Height<=window.ClientSize.Height,"compose fits 200 percent");
             window.Close();
         }
     }

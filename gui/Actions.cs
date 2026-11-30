@@ -63,7 +63,7 @@ sealed partial class Messenger {
         owner.KickQueue();
     }
     async Task BatchAction(string action){if(Queue==null)return;await ChangeFiles(action,Queue.CurrentBatch(files,peer));}
-    async Task SelectedFilesAction(string action){if(fullFiles==null)return;var selected=fullFiles.Controls.OfType<FileCard>().Where(x=>x.Selected.Checked).Select(x=>x.Item).ToList();if(selected.Count==0){Notify("Выберите файлы флажками");return;}await ChangeFiles(action,selected);}
+    async Task SelectedFilesAction(string action){if(fullFiles==null)return;var selected=fullFiles.SelectedFiles.ToList();if(selected.Count==0){Notify("Выберите файлы флажками");return;}await ChangeFiles(action,selected);}
     async Task ChangeFiles(string action,IEnumerable<Transfer> selection){
         var rows=selection.Where(x=>x.Direction=="out"&&!x.Terminal).ToList();
         if(action=="cancel"&&rows.Count>0&&MessageBox.Show(this,"Отменить передач: "+rows.Count+"? Исходные файлы сохранятся.","Отмена пачки",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
