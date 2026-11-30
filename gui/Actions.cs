@@ -118,6 +118,7 @@ sealed partial class Messenger {
     }
     async Task RestartNetwork(){
         if(owner!=this){await owner.RestartNetwork();return;}
+        if(!initialized){await StartNode();return;}
         if(ownedNode==null||ownedNode.HasExited){Failure("Ядро запущено отдельно. Перезапустите его вручную: Fuse не завершает чужой процесс.");return;}
         if(MessageBox.Show(this,"Перезапустить сеть с сохранёнными relay? Активные соединения прервутся, очередь останется сохранённой.","Перезапуск сети",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
         if(queueBusy||polling||scanning){Failure("Дождитесь завершения текущей операции и повторите перезапуск.");return;}

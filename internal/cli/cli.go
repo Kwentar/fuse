@@ -379,7 +379,8 @@ func run(args []string) (int, error) {
 		return nil
 	}
 	e = ipc.Call(ctx, dir, command, p, emit)
-	if e != nil && e.Error() == "NODE_NOT_RUNNING" && (command == "id" || command == "history") {
+	relayConfig := command == "relays" || command == "relay-add" || command == "relay-remove"
+	if e != nil && e.Error() == "NODE_NOT_RUNNING" && (command == "id" || command == "history" || relayConfig) {
 		if e = securefs.CheckFiles(dir, "identity.key", "state.json", "config.json", "peer-cache.json", "messages.jsonl"); e != nil {
 			return 6, e
 		}
@@ -388,6 +389,27 @@ func run(args []string) (int, error) {
 			return 6, e
 		}
 		defer lock.Close()
+		if command == "relays" {
+			cfg, err := config.LoadClient(filepath.Join(dir, "config.json"))
+			if err != nil {
+				return errorCode(err), err
+			}
+			for _, addr := range cfg.Relays {
+				b, _ := json.Marshal(map[string]string{"address": addr})
+				if err = emit(b); err != nil {
+					return errorCode(err), err
+				}
+			}
+			return 0, nil
+		}
+		if relayConfig {
+			rows, err := node.UpdateRelayConfig(dir, p.Address, command == "relay-remove", p.Bootstrap)
+			if err != nil {
+				return errorCode(err), err
+			}
+			b, _ := json.Marshal(map[string]any{"address": p.Address, "relays": rows, "restart_required": true})
+			return 0, emit(b)
+		}
 		if command == "id" {
 			key, e := identity.Load(dir)
 			if e != nil {

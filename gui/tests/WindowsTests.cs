@@ -53,6 +53,27 @@ static class WindowsTests {
         foreach(Control c in rootControl.Controls){yield return c;foreach(var nested in Children(c))yield return nested;}
     }
     static void RelayWindows(){
+        using(var install=new RelayProvision(address=>Task.FromResult(0),()=>Task.FromResult(0),address=>Task.FromResult("available"),false)){
+            install.ShowInTaskbar=false;install.StartPosition=FormStartPosition.Manual;install.Location=new Point(-30000,-30000);install.Show();Application.DoEvents();
+            var connect=(Button)install.AcceptButton;
+            Check(!connect.Enabled&&((TextBox)Field(install,"password")).UseSystemPasswordChar,"installer requires an IP and masks SSH passwords");
+            ((TextBox)Field(install,"host")).Text="192.0.2.12";
+            Check(connect.Enabled&&((TextBox)Field(install,"key")).Text=="","installer supports password or agent without a key path");
+            var pos=install.PointToClient(connect.PointToScreen(Point.Empty));
+            Check(pos.Y+connect.Height<=install.ClientSize.Height,"install action fits the setup window");
+            using(var shot=new Bitmap(install.Width,install.Height)){install.DrawToBitmap(shot,new Rectangle(Point.Empty,shot.Size));shot.Save(Path.Combine(root,"relay-install.png"));}
+            ((TextBox)Field(install,"host")).Text="invalid";
+            string rejected="";
+            try{Await((Task<string>)Invoke(install,"RunInstaller"));}catch(IOException e){rejected=e.Message;}
+            Check(rejected.Contains("Проверьте IP"),"GUI can exchange UTF-8 requests and errors with the packaged installer");
+        }
+        var offline=new CoreClient(Path.Combine(root,"offline-relay-profile"),Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"messenger.exe"));
+        var profile=Await(offline.Call(null,"init")).Checked();
+        string fixture="/ip4/192.0.2.12/tcp/4001/p2p/"+Data.Text(profile.Single(),"peer_id");
+        Await(offline.Call(null,"relay-add",fixture,"--bootstrap")).Checked();
+        Check(Data.Text(Await(offline.Call(null,"relays")).Checked().Single(),"address")==fixture,"a first relay can be saved before the node starts");
+        Await(offline.Call(null,"relay-remove",fixture,"--bootstrap")).Checked();
+        Check(Await(offline.Call(null,"relays")).Checked().Count==0,"offline relay removal persists");
         var names=new RelayNames(root);
         var first=new RelayEndpoint("/dns4/relay.example/tcp/4001/p2p/TEST-SERVER-ONE");
         var second=new RelayEndpoint("/ip4/192.0.2.15/tcp/4001/p2p/TEST-SERVER-TWO");

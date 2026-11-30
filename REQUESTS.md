@@ -1,5 +1,10 @@
 # История запросов Fuse
 
+<a id="req-win-deploy-relay"></a>
+## REQ-2026-11-30-WIN-DEPLOY-RELAY — Установка relay из Windows
+
+Пользователь уточнил: «ты не поняла, я хочу ввести ip (логин пароль ключ опционально) и чтобы там появился relay». Связано с [созданием собственной ноды](#req-relay-workflow-20261118).
+
 <a id="req-relay-picker"></a>
 ## REQ-2026-11-30-WIN-RELAY-PICKER — Вид окна отправки relay
 

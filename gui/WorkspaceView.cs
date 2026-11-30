@@ -55,6 +55,7 @@ sealed partial class Messenger {
         MenuAction(settingsMenu,"Настройки relay…",ManageRelays);
         MenuAction(settingsMenu,"Папка приёма…",ChooseDownloadDir);
         settingsMenu.Items.Add("Копировать мой Peer ID",null,(s,e)=>Safe(()=>{if(identity.Tag!=null){Clipboard.SetText((string)identity.Tag);Notify("Peer ID скопирован");}}));
+        MenuAction(settingsMenu,"Развернуть relay на сервере…",()=>Task.FromResult(DeployRelay(this)));
         settingsMenu.Opening+=(s,e)=>{settingsMenu.Items[1].Enabled=initialized;settingsMenu.Items[1].ToolTipText=downloadDir;settingsMenu.Items[2].Enabled=identity.Tag!=null;};
         Row(rail,brand,SizeType.Absolute,62);
         var add=ActionButton("+",AddContact);add.Font=Theme.Heading;add.AccessibleName="Добавить контакт";viewTips.SetToolTip(add,"Добавить контакт");

@@ -6,8 +6,8 @@ import (
 	"fuse/internal/config"
 	"fuse/internal/securefs"
 	"github.com/libp2p/go-libp2p/core/network"
-	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
 	relayproto "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/proto"
+	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
 	ma "github.com/multiformats/go-multiaddr"
 	"path/filepath"
 	"slices"
@@ -66,12 +66,17 @@ func (n *Node) checkRelay(ctx context.Context, address string) (string, error) {
 }
 
 func (n *Node) UpdateRelay(address string, remove bool, bootstrap bool) ([]string, error) {
+	n.relayMu.Lock()
+	defer n.relayMu.Unlock()
+	return UpdateRelayConfig(n.dir, address, remove, bootstrap)
+}
+
+// UpdateRelayConfig is called with either the running node's relay mutex or the offline profile lock held.
+func UpdateRelayConfig(dir, address string, remove bool, bootstrap bool) ([]string, error) {
 	if _, e := config.Peers([]string{address}); e != nil {
 		return nil, errors.New("INVALID_RELAY: use /ip4/IP/tcp/PORT/p2p/PEER_ID or /dns4/HOST/tcp/PORT/p2p/PEER_ID")
 	}
-	n.relayMu.Lock()
-	defer n.relayMu.Unlock()
-	path := filepath.Join(n.dir, "config.json")
+	path := filepath.Join(dir, "config.json")
 	c, e := config.LoadClient(path)
 	if e != nil {
 		return nil, e

@@ -13,7 +13,7 @@ sealed partial class Messenger {
     readonly Dictionary<string,DateTime> relayChecks=new Dictionary<string,DateTime>();
     readonly Dictionary<string,Task<string>> relayProbes=new Dictionary<string,Task<string>>();
     RelayNames Names {get{return owner.localRelayNames??(owner.localRelayNames=new RelayNames(data));}}
-    async Task<string[]> SavedRelays(){return (await Call("relays")).Select(x=>Data.Text(x,"address")).Distinct().ToArray();}
+    async Task<string[]> SavedRelays(){if(!File.Exists(Path.Combine(data,"config.json")))return new string[0];return (await Call("relays")).Select(x=>Data.Text(x,"address")).Distinct().ToArray();}
     Task<string> ProbeRelay(string address){
         if(owner!=this)return owner.ProbeRelay(address);
         Task<string> pending;if(relayProbes.TryGetValue(address,out pending))return pending;
@@ -44,7 +44,7 @@ sealed partial class Messenger {
     async Task ShareRelays(){if(NeedContact())await OpenRelays(RelayView.Share,null);}
 
     async Task OpenRelays(RelayView view,string[] received){
-        if(!initialized)throw new IOException("Сначала подключите профиль.");
+        if(!initialized&&view!=RelayView.Settings)throw new IOException("Сначала подключите профиль.");
         string recipient=peer,contact=contacts.SelectedItem==null?"":contacts.SelectedItem.ToString();
         var known=await SavedRelays();
         if(view==RelayView.Share&&(recipient!=peer||known.Length==0)){
@@ -59,7 +59,7 @@ sealed partial class Messenger {
             };
             dialog.Add=async()=>{try{if(await EditRelay(dialog,null,true))await ReloadRelays(dialog);}catch(Exception e){dialog.Feedback(e.Message);}};
             dialog.Restart=RestartNetwork;
-            dialog.Help=()=>MessageBox.Show(dialog,"Инструкция по установке своего сервера находится в docs/relay-servers.md репозитория Fuse, раздел Windows.","Своя нода",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            dialog.Deploy=async()=>{try{if(DeployRelay(dialog))await ReloadRelays(dialog);}catch(Exception e){dialog.Feedback(e.Message);}};
             EventHandler feedback=(s,e)=>dialog.Feedback(notice.Text);if(view==RelayView.Settings)notice.TextChanged+=feedback;
             DialogResult result;
             try{result=dialog.ShowDialog(this);}finally{if(view==RelayView.Settings)notice.TextChanged-=feedback;}
@@ -109,7 +109,7 @@ sealed partial class Messenger {
             if(result==DialogResult.Abort){
                 await Call(bootstrap.Checked?new[]{"relay-remove",relay.Address,"--bootstrap"}:new[]{"relay-remove",relay.Address});
             }else if(result==DialogResult.OK){
-                if(adding){string raw=address.Text.Trim();await Call(bootstrap.Checked?new[]{"relay-add",raw,"--bootstrap"}:new[]{"relay-add",raw});relay=Names.Describe(raw);}
+                if(adding){string raw=address.Text.Trim();if(!File.Exists(Path.Combine(data,"config.json")))await Call("init");await Call(bootstrap.Checked?new[]{"relay-add",raw,"--bootstrap"}:new[]{"relay-add",raw});relay=Names.Describe(raw);}
                 Names.Save(relay,name.Text);
             }else return false;
             parent.Feedback(adding||result==DialogResult.Abort?"Список сохранён. Перезапустите сеть, чтобы применить изменения.":"Название сохранено.");

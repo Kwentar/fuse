@@ -64,7 +64,7 @@ sealed class RelayDialog : Form {
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=30000};
     readonly Font titleFont=new Font("Segoe UI Semibold",18);
     public Action<RelayEndpoint> Details;
-    public Action Add,Help;
+    public Action Add,Deploy;
     public Func<Task> Restart;
     bool checking;
     public string[] SelectedAddresses {get{return servers.Where(r=>choices.ContainsKey(r.Address)&&choices[r.Address].Checked).Select(r=>r.Address).ToArray();}}
@@ -103,7 +103,10 @@ sealed class RelayDialog : Form {
         caption.AutoEllipsis=true;caption.AutoSize=false;caption.Dock=DockStyle.Top;caption.Height=Theme.Small.Height+6;Append(layout,caption);
         var toolbar=Bar();toolbar.Margin=new Padding(0,9,0,7);Append(layout,toolbar);
         selectAll=ButtonFor("Выбрать все",ToggleAll);
-        if(view==RelayView.Settings)toolbar.Controls.Add(ButtonFor("Добавить сервер…",()=>{if(Add!=null)Add();}));
+        if(view==RelayView.Settings){
+            toolbar.Controls.Add(ButtonFor("Развернуть на сервере…",()=>{if(Deploy!=null)Deploy();},true));
+            toolbar.Controls.Add(ButtonFor("Добавить по адресу…",()=>{if(Add!=null)Add();}));
+        }
         else toolbar.Controls.Add(selectAll);
         refresh=ButtonFor("Проверить связь",async()=>await CheckHealth());toolbar.Controls.Add(refresh);
 
@@ -115,7 +118,7 @@ sealed class RelayDialog : Form {
         primary=ButtonFor("",()=>{if(view!=RelayView.Settings)DialogResult=DialogResult.OK;else if(Restart!=null)RestartClick();},true);
         primary.Text=view==RelayView.Settings?"Перезапустить сеть":"Отправить";footer.Controls.Add(primary);
         var cancel=ButtonFor(view==RelayView.Settings?"Готово":"Отмена",()=>DialogResult=DialogResult.Cancel);footer.Controls.Add(cancel);CancelButton=cancel;
-        if(view==RelayView.Settings)footer.Controls.Add(ButtonFor("Своя нода…",()=>{if(Help!=null)Help();}));else AcceptButton=primary;
+        if(view!=RelayView.Settings)AcceptButton=primary;
         SetServers(initial);Shown+=async(s,e)=>{await CheckHealth();if(!IsDisposed)timer.Start();};timer.Tick+=async(s,e)=>await CheckHealth();
     }
     async void RestartClick() {try{primary.Enabled=false;await Restart();await CheckHealth();}catch(Exception e){Feedback(e.Message);}finally{if(!IsDisposed)primary.Enabled=true;}}

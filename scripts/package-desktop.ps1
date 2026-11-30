@@ -8,11 +8,12 @@ try {
     Copy-Item -LiteralPath docs/gui-files.md -Destination "$release/FILES.md"
     # Top-level documentation only; docs/reports contains private local output.
     $stage=Join-Path $project ('.local/desktop-package-'+[guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Force "$stage/docs","$stage/specs" | Out-Null
-    Copy-Item -LiteralPath "$release/fuse.exe","$release/messenger.exe","$release/README.md","$release/FILES.md" -Destination $stage
+    New-Item -ItemType Directory -Force "$stage/docs","$stage/specs","$stage/relay" | Out-Null
+    Copy-Item -LiteralPath "$release/fuse.exe","$release/messenger.exe","$release/relay-setup.exe","$release/README.md","$release/FILES.md" -Destination $stage
+    Copy-Item -LiteralPath "$release/relay/bootstrap-node-linux-amd64" -Destination "$stage/relay"
     Copy-Item -Path docs/*.md -Destination "$stage/docs"
     Copy-Item -Path specs/*.md -Destination "$stage/specs"
-    $lines=foreach($name in @('fuse.exe','messenger.exe')) {
+    $lines=foreach($name in @('fuse.exe','messenger.exe','relay-setup.exe','relay/bootstrap-node-linux-amd64')) {
         $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath "$release/$name").Hash.ToLowerInvariant()
         "$hash  $name"
     }
