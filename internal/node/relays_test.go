@@ -56,3 +56,48 @@ func TestRelayConfiguration(t *testing.T) {
 		t.Fatal("remove damaged other settings", stored, e)
 	}
 }
+
+func TestRelayHealth(t *testing.T) {
+	ctx, a, b, _, _ := directPair(t)
+	defer b.Close()
+	server := a.Config.Relays[0]
+	state, err := a.checkRelay(ctx, server)
+	if err != nil || (state != "available" && state != "reserved") {
+		t.Fatalf("running relay: %s %v", state, err)
+	}
+	client := ""
+	for _, addr := range b.Host.Network().ListenAddresses() {
+		candidate := addr.String() + "/p2p/" + b.Host.ID().String()
+		if _, err := config.Peers([]string{candidate}); err == nil {
+			client = candidate
+			break
+		}
+	}
+	if client == "" {
+		t.Fatal("missing client TCP listener")
+	}
+	if state, err = a.checkRelay(ctx, client); err != nil || state != "unknown" {
+		t.Fatalf("unsaved: %s %v", state, err)
+	}
+	if _, err = a.UpdateRelay(client, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if state, err = a.checkRelay(ctx, client); err != nil || state != "unsupported" {
+		t.Fatalf("ordinary client: %s %v", state, err)
+	}
+	key, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := peer.IDFromPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongID := client[:len(client)-len(b.Host.ID().String())] + other.String()
+	if _, err = a.UpdateRelay(wrongID, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if state, err = a.checkRelay(ctx, wrongID); err != nil || state != "unreachable" {
+		t.Fatalf("TCP reachable but different Peer ID: %s %v", state, err)
+	}
+}

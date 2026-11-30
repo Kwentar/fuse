@@ -30,7 +30,7 @@ static class WindowsTests {
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);int result=0;
         using(var loop=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-30000,-30000)}){
             loop.Shown+=(s,e)=>loop.BeginInvoke((Action)(()=>{
-                try{root=args[0];Directory.CreateDirectory(root);Models();QueuePersistence();ProcessArguments();CardsAndLayout();if(args.Length>1)Integration(args[1]);Console.WriteLine("PASS: "+checks+" Windows checks");}
+                try{root=args[0];Directory.CreateDirectory(root);Models();QueuePersistence();ProcessArguments();RelayWindows();CardsAndLayout();if(args.Length>1)Integration(args[1]);Console.WriteLine("PASS: "+checks+" Windows checks");}
                 catch(Exception failure){Console.Error.WriteLine(failure);result=1;}
                 finally{loop.Close();}
             }));Application.Run(loop);
@@ -48,6 +48,52 @@ static class WindowsTests {
         Check(RelayShare.Parse("ordinary\n"+RelayShare.Format(relays)).Length==0,"marker required");
         Check(RelayShare.Parse("Fuse relay v1\n/unsafe value/p2p/x").Length==0,"reject whitespace");
         Check(Display.WebAddress("https://example.com/a?q=1")&&!Display.WebAddress("file:///test")&&!Display.WebAddress("javascript:alert(1)"),"only web URLs launch");
+    }
+    static IEnumerable<Control> Children(Control rootControl){
+        foreach(Control c in rootControl.Controls){yield return c;foreach(var nested in Children(c))yield return nested;}
+    }
+    static void RelayWindows(){
+        var names=new RelayNames(root);
+        var first=new RelayEndpoint("/dns4/relay.example/tcp/4001/p2p/TEST-SERVER-ONE");
+        var second=new RelayEndpoint("/ip4/192.0.2.15/tcp/4001/p2p/TEST-SERVER-TWO");
+        names.Save(first,"Основной сервер");
+        Check(new RelayNames(root).Describe(first.Address).Title=="Основной сервер","local relay name survives restart");
+        var all=new[]{first,second};var saved=all.Select(r=>r.Address).ToArray();
+        using(var dialog=new RelayDialog(RelayView.Share,"Анна",all,saved,a=>Task.FromResult(a==first.Address?"reserved":"unreachable"))){
+            dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-30000,-30000);dialog.Show();Application.DoEvents();
+            var controls=Children(dialog).ToArray();
+            Check(controls.Any(c=>c.Text.Contains("Подключён"))&&controls.Any(c=>c.Text.Contains("Не отвечает")),"relay reservation and failed probe have distinct text");
+            Check(!controls.Any(c=>c.Text.Contains("/p2p/"))&&controls.Any(c=>c.Text.Contains("relay.example")),"raw connection strings hidden; hostname visible");
+            var buttons=controls.OfType<Button>().ToArray();var send=buttons.Single(b=>b.Text.StartsWith("Отправить"));
+            buttons.Single(b=>b.Text=="Снять выбор").PerformClick();Check(!send.Enabled,"no selection disables sending");
+            controls.OfType<CheckBox>().Last().Checked=true;Check(send.Enabled&&dialog.SelectedAddresses.SequenceEqual(new[]{second.Address}),"only the chosen original address is shared");
+            buttons.Single(b=>b.Text=="Выбрать все").PerformClick();
+            foreach(int percent in new[]{100,150,200}){
+                if(percent>100)dialog.Scale(new SizeF(percent==150?1.5f:4f/3,percent==150?1.5f:4f/3));
+                dialog.PerformLayout();Application.DoEvents();
+                var pos=dialog.PointToClient(send.PointToScreen(Point.Empty));
+                Check(pos.X>=0&&pos.Y>=0&&pos.X+send.Width<=dialog.ClientSize.Width&&pos.Y+send.Height<=dialog.ClientSize.Height&&
+                    send.Width>=TextRenderer.MeasureText(send.Text,send.Font).Width&&send.Height>=send.Font.Height+2,"send action fits "+percent+" percent");
+                using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,shot.Size));shot.Save(Path.Combine(root,"relay-"+percent+".png"));}
+            }
+        }
+        int probes=0;
+        using(var dialog=new RelayDialog(RelayView.Import,"",all,new[]{first.Address},a=>{probes++;return Task.FromResult("available");})){
+            dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-30000,-30000);dialog.Show();Application.DoEvents();
+            Check(probes==1&&Children(dialog).Any(c=>c.Text=="Не добавлен"),"received unknown address is not contacted");
+        }
+        var many=Enumerable.Range(0,15).Select(i=>new RelayEndpoint("/dns4/relay"+i+".example/tcp/4001/p2p/TEST"+i)).ToArray();
+        using(var dialog=new RelayDialog(RelayView.Settings,"",many,many.Select(x=>x.Address),a=>Task.FromResult("available"))){
+            dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-30000,-30000);dialog.Show();dialog.Size=dialog.MinimumSize;Application.DoEvents();
+            var scroll=Children(dialog).OfType<Panel>().Single(p=>p.AutoScroll);
+            Check(scroll.VerticalScroll.Visible&&!scroll.HorizontalScroll.Visible,"long list scrolls vertically even at minimum width");
+            var restart=Children(dialog).OfType<Button>().Single(b=>b.Text=="Перезапустить сеть");
+            Check(dialog.PointToClient(restart.PointToScreen(Point.Empty)).Y+restart.Height<=dialog.ClientSize.Height,"settings actions stay visible");
+        }
+        string original=RelayShare.Format(saved);var row=MessageRow(1,original);
+        using(var card=new MessageCard(row,(verb,body,id)=>{})){
+            Check(card.MessageText==original&&!Children(card).Any(c=>c.Text.Contains("/p2p/")),"chat displays a summary and preserves complete payload");
+        }
     }
     static void QueuePersistence(){
         string dir=Path.Combine(root,"queue"),source=Path.Combine(root,"original.bin");Directory.CreateDirectory(dir);File.WriteAllBytes(source,new byte[128]);string id,batch;

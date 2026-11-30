@@ -201,6 +201,11 @@ func run(args []string) (int, error) {
 		if len(pos) != 1 {
 			return 2, errors.New("USAGE: relays")
 		}
+	case "relay-check":
+		if len(pos) != 2 {
+			return 2, errors.New("USAGE: relay-check MULTIADDR")
+		}
+		p.Address = pos[1]
 	case "relay-add", "relay-remove":
 		if len(pos) < 2 || len(pos) > 3 {
 			return 2, errors.New("USAGE: relay-add|relay-remove MULTIADDR [--bootstrap]")

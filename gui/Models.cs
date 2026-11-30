@@ -68,12 +68,19 @@ static class Display {
 
 static class RelayShare {
     public const string Marker="Fuse relay v1";
+    const string Footer="Это публичные адреса подключения, без SSH-паролей и приватных ключей.";
     public static string[] Parse(string text) {
         var lines=text.Replace("\r","").Split('\n').Select(x=>x.Trim()).ToArray();
         if(lines.Length==0||lines[0]!=Marker)return new string[0];
         return lines.Skip(1).TakeWhile(x=>x.StartsWith("/")&&x.Contains("/p2p/")&&!x.Any(Char.IsWhiteSpace)).Distinct().ToArray();
     }
-    public static string Format(IEnumerable<string> rows) { return Marker+"\n"+String.Join("\n",rows)+"\nЭто публичные адреса подключения, без SSH-паролей и приватных ключей."; }
+    public static string Format(IEnumerable<string> rows) { return Marker+"\n"+String.Join("\n",rows)+"\n"+Footer; }
+    public static string Summary(string message,string[] addresses,Func<string,string> describe) {
+        var lines=message.Replace("\r","").Split('\n').Skip(1).SkipWhile(x=>x.Trim().StartsWith("/")&&x.Contains("/p2p/"));
+        string note=String.Join("\n",lines.Where(x=>x.Trim()!=Footer)).Trim();
+        return (addresses.Length==1?"Сервер для связи":"Серверы для связи")+"\n"+String.Join("\n",addresses.Take(3).Select(describe))+
+            (addresses.Length>3?"\nЕщё серверов: "+(addresses.Length-3):"")+(note==""?"":"\n"+note);
+    }
 }
 
 sealed class CoreReply {

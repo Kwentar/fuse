@@ -57,6 +57,11 @@ sealed class ConversationView : Panel {
     int End { get { return Math.Max(0,total-ClientSize.Height); } }
     public bool AtBottom { get { return Offset >= End-4; } }
     public IEnumerable<Control> VisibleCards { get {return live.Values;} }
+    public void UpdateRelayCards(Func<string,string> describe) {
+        bool changed=false;
+        foreach(var card in live.Values.OfType<MessageCard>())if(card.DescribeRelays(describe))changed=true;
+        if(changed){first=-1;Realize();}
+    }
 
     public ConversationView(Action<string,string,string> messages, Action<string,Transfer> files, Action<Control> drop,bool libraryMode=false) {
         library=libraryMode;

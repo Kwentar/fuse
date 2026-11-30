@@ -76,6 +76,12 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
+	case "relay-check":
+		state, err := n.checkRelay(ctx, p.Address)
+		if err != nil {
+			return err
+		}
+		return emit(map[string]string{"state": state})
 	case "relay-add", "relay-remove":
 		rows, e := n.UpdateRelay(p.Address, req.Method == "relay-remove", p.Bootstrap)
 		if e != nil {

@@ -107,7 +107,7 @@ sealed partial class Messenger : Form {
         if(routes!=null&&routes.TryGetValue(peer,out obj)){var row=obj as Dictionary<string,object>;route.Text=Display.Route(Data.Text(row,"route"),Data.Text(row,"stage"));}else route.Text="";
         if(state.TryGetValue("transfers",out obj)){var totals=obj as Dictionary<string,object>;if(totals!=null){double secs=Math.Max(.1,(DateTime.UtcNow-lastRate).TotalSeconds);long up=Data.Number(totals,"uploaded"),down=Data.Number(totals,"downloaded");rates.Visible=up!=lastUp||down!=lastDown;rates.Text="↑ "+Display.Bytes(Math.Max(0,up-lastUp)/secs)+"/с  ↓ "+Display.Bytes(Math.Max(0,down-lastDown)/secs)+"/с";lastUp=up;lastDown=down;lastRate=DateTime.UtcNow;}}
         var coreFiles=(await Call("files")).Select(Transfer.Read).ToList();files=Queue==null?coreFiles:Queue.Merge(coreFiles);RenderFiles();if(loadingPeer!=peer)await RefreshChat();
-        if(owner==this)KickQueue();if(DateTime.UtcNow>noticeUntil&&noticeKind=="info")notice.Text="";
+        UpdateChatRelays(state);if(owner==this)KickQueue();if(DateTime.UtcNow>noticeUntil&&noticeKind=="info")notice.Text="";
     }catch(Exception e){network.Text="● Нет связи с ядром";network.ForeColor=Theme.Muted;Failure(e.Message);}finally{polling=false;}}
     async Task SelectConversation() {
         if(peer!="")drafts[peer]=input.Text;

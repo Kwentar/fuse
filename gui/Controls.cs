@@ -213,6 +213,7 @@ sealed class FileCard : Panel {
 
 sealed class MessageCard : Panel {
     public string ID, MessageText, State;
+    public readonly string[] RelayAddresses;
     public bool CanReuse {get{return Controls[0]==body&&actions.Controls.Count==1;}}
     readonly LinkLabel body;
     readonly Label meta;
@@ -225,12 +226,14 @@ sealed class MessageCard : Panel {
     public MessageCard(ChatEvent row,Action<string,string,string> action) {
         DoubleBuffered=true;BackColor=Theme.Canvas;Font=Theme.Body;
         ID=row.MessageID;MessageText=row.Body;State=row.State;
+        RelayAddresses=RelayShare.Parse(MessageText);
+        string shown=RelayAddresses.Length==0?MessageText:RelayShare.Summary(MessageText,RelayAddresses,a=>new RelayEndpoint(a).Host);
         fill=row.Outgoing?Theme.Sent:Color.White;
         meta=Theme.Label(row.Time.ToLocalTime().ToString("dd MMM  ·  HH:mm")+(row.Outgoing?"   ✓ "+Display.State(State):""));
         meta.AutoSize=false;meta.AutoEllipsis=true;meta.Font=Theme.Small;meta.ForeColor=Theme.Muted;meta.BackColor=fill;
-        body=new LinkLabel{Text=MessageText,UseMnemonic=false,BackColor=fill,ForeColor=Theme.Ink,Font=Theme.Body,
+        body=new LinkLabel{Text=shown,UseMnemonic=false,BackColor=fill,ForeColor=Theme.Ink,Font=Theme.Body,
             AutoSize=false,LinkColor=Theme.Accent,ActiveLinkColor=Theme.Accent,LinkArea=new LinkArea(0,0)};
-        if(MessageText.Length<=2500){
+        if(RelayAddresses.Length==0&&MessageText.Length<=2500){
             SetLinks();
             body.LinkClicked+=(s,e)=>action("link",(string)e.Link.LinkData,ID);
         }
@@ -238,12 +241,12 @@ sealed class MessageCard : Panel {
         body.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left)selectStart=e.Location;};
         body.MouseMove+=(s,e)=>{
             if(e.Button==MouseButtons.Left && Math.Abs(e.X-selectStart.X)+Math.Abs(e.Y-selectStart.Y)>5){
-                TextSelection.Begin(this,body.Bounds,MessageText,fill,selectStart,e.Location);
+                TextSelection.Begin(this,body.Bounds,body.Text,fill,selectStart,e.Location);
             }
         };
         // Large bodies keep native selection, scrolling and link handling.
-        if(MessageText.Length>2500||MessageText.Count(c=>c=='\n')>12){
-            var rich=new RichTextBox{Text=MessageText,BackColor=fill,Font=Theme.Body,ReadOnly=true,BorderStyle=BorderStyle.None,
+        if(shown.Length>2500||shown.Count(c=>c=='\n')>12){
+            var rich=new RichTextBox{Text=shown,BackColor=fill,Font=Theme.Body,ReadOnly=true,BorderStyle=BorderStyle.None,
                 DetectUrls=true,ScrollBars=RichTextBoxScrollBars.Vertical};
             rich.LinkClicked+=(s,e)=>{if(Display.WebAddress(e.LinkText))action("link",e.LinkText,ID);};
             Controls.Add(rich);rich.ContextMenuStrip=menu;rich.Tag="long";
@@ -252,7 +255,7 @@ sealed class MessageCard : Panel {
         copy.Font=Theme.Glyph;copy.AccessibleName="Скопировать сообщение";copy.BackColor=fill;
         copy.Padding=Padding.Empty;copy.Margin=Padding.Empty;copy.MinimumSize=new Size(27,24);tips.SetToolTip(copy,"Скопировать");
         actions.Dock=DockStyle.None;actions.AutoSize=true;actions.BackColor=fill;actions.Controls.Add(copy);
-        if(RelayShare.Parse(MessageText).Length>0)actions.Controls.Add(Theme.Button("Добавить relay",()=>action("relay",MessageText,ID)));
+        if(RelayAddresses.Length>0)actions.Controls.Add(Theme.Button("Посмотреть серверы",()=>action("relay",MessageText,ID)));
         if(row.Outgoing&&State!="delivered")actions.Controls.Add(Theme.Button("Повторить",()=>action("retry",MessageText,ID)));
         menu.Items.Add("Скопировать",null,(s,e)=>action("copy",MessageText,ID));
         menu.Items.Add("Удалить на этом устройстве…",null,(s,e)=>action("delete",MessageText,ID));
@@ -280,9 +283,14 @@ sealed class MessageCard : Panel {
         Fit();Invalidate();
     }
     public int PreferredBubbleWidth(int max) {
-        int textWidth=MessageText.Length>500?max:TextRenderer.MeasureText(MessageText,Font).Width+44;
+        int textWidth=body.Text.Length>500?max:TextRenderer.MeasureText(body.Text,Font).Width+44;
         int footer=meta.GetPreferredSize(Size.Empty).Width+actions.PreferredSize.Width+38;
         return Math.Min(max,Math.Max(textWidth,footer));
+    }
+    public bool DescribeRelays(Func<string,string> describe) {
+        if(RelayAddresses.Length==0)return false;
+        string summary=RelayShare.Summary(MessageText,RelayAddresses,describe);if(body.Text==summary)return false;
+        body.Text=summary;if(Controls[0] is RichTextBox)Controls[0].Text=summary;Fit();return true;
     }
     void Fit() {
         int inner=Math.Max(64,Width-32);
