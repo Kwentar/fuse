@@ -8,7 +8,7 @@ import java.io.*;
 import java.security.MessageDigest;
 import java.util.*;
 
-// Included only in the isolated emulator APK, never in the ARM64 APK.
+// Included only in the isolated Android test packages.
 public class SmokeTest extends Instrumentation {
     private Bundle args;
     @Override public void onCreate(Bundle arguments){args=arguments;start();}
@@ -114,10 +114,32 @@ public class SmokeTest extends Instrumentation {
             for(int i=0;i<group.getChildCount();i++){android.widget.TextView found=findText(group.getChildAt(i),text);if(found!=null)return found;}}
         return null;
     }
+    private void checkLauncherIcon(Context context) throws Exception {
+        android.content.pm.PackageManager pm=context.getPackageManager();
+        Intent launch=pm.getLaunchIntentForPackage(context.getPackageName());
+        android.graphics.drawable.Drawable icon=pm.getActivityIcon(launch);
+        if(!(icon instanceof android.graphics.drawable.AdaptiveIconDrawable))throw new IOException("Launcher did not resolve an adaptive icon");
+        android.graphics.drawable.AdaptiveIconDrawable adaptive=(android.graphics.drawable.AdaptiveIconDrawable)icon;
+        if(android.os.Build.VERSION.SDK_INT>=33 && adaptive.getMonochrome()==null)throw new IOException("Missing themed icon layer");
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(256,256,android.graphics.Bitmap.Config.ARGB_8888);
+        adaptive.setBounds(0,0,bitmap.getWidth(),bitmap.getHeight());
+        adaptive.draw(new android.graphics.Canvas(bitmap));
+        if(bitmap.getPixel(128,128)!=0xffff9848)throw new IOException("Missing orange signal at icon centre");
+        try(FileOutputStream file=new FileOutputStream(new File(context.getCacheDir(),"launcher-icon.png"))){
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);
+        }
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
-            Context context=getTargetContext();Engine engine=new Engine(context);
+            Context context=getTargetContext();
+            if("icon".equals(args.getString("mode"))){
+                checkLauncherIcon(context);
+                result.putString("result","PASS");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
+            Engine engine=new Engine(context);
             if(!engine.exists())engine.call("init");String id=engine.first("id").getString("peer_id");report("peer_id",id);
             migration(context,engine);queueControls(context,engine);
             File binary=new File(context.getApplicationInfo().nativeLibraryDir,"librelaysetup.so");
@@ -132,6 +154,11 @@ public class SmokeTest extends Instrumentation {
             long until=System.currentTimeMillis()+90000;boolean online=false;
             while(System.currentTimeMillis()<until){try{if("online".equals(engine.first("status").optString("state"))){online=true;break;}}catch(Exception ignored){}Thread.sleep(1000);}
             if(!online)throw new IOException("Android node did not come online: "+NodeService.notice);
+            boolean brandedNotification=false;
+            for(android.service.notification.StatusBarNotification entry:context.getSystemService(NotificationManager.class).getActiveNotifications()){
+                if(entry.getId()==1 && entry.getNotification().icon==R.drawable.fuse_signal)brandedNotification=true;
+            }
+            if(!brandedNotification)throw new IOException("Missing Fuse network notification icon");
             report("network","online");cardChecks(activity);
             String relayState=engine.first("relay-check",args.getString("relay")).optString("state");
             if(!Arrays.asList("reserved","available").contains(relayState))throw new IOException("relay health: "+relayState);

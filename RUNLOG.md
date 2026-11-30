@@ -1,5 +1,14 @@
 # Журнал проверок Fuse
 
+<a id="android-launcher-icon"></a>
+## RUN-2026-11-30-008 — Значок Android
+
+Windows и эмулятор Android 15 x86_64. База `dfb5c7a` с локальными изменениями TASK-ANDROID-003.
+
+- `scripts/build-android.ps1` и `scripts/build-android.ps1 -Emulator` собрали APK 0.5.2-preview. Проверены подписи v2/v3 и выравнивание. У основного приложения остался package `org.p2pmessenger.app`, versionCode вырос до 9. Сертификат подписи совпал с APK 0.5.1. В основном APK проверены варианты ресурсов лаунчера для API 26 и 33.
+- На эмуляторе в отдельном пакете выполнен `adb shell am instrument -w -e mode icon org.p2pmessenger.app.uitest/org.p2pmessenger.app.SmokeTest`. Системный менеджер пакетов вернул адаптивную иконку запускаемой Activity. Проверены наличие монохромного слоя и отрисованный знак. Экспортированное из Android изображение 256 × 256 визуально сверено с символом Windows.
+- `scripts/android-integration.ps1 -WindowsClient dist/windows-relay-chat/messenger.exe` прошёл. В уведомлении запущенной службы проверен ресурс радиосимвола. Пройдены обмен relay через чат и передача файлов по 20 МиБ в обе стороны. Физический телефон в ADB во время проверки отсутствовал.
+
 <a id="relay-chat-acceptance"></a>
 ## RUN-2026-11-30-007 — Принятие relay из чата
 

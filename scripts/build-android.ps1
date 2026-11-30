@@ -30,13 +30,6 @@ try {
     $env:GOOS='linux';$env:GOARCH='amd64';$env:CGO_ENABLED='0'
     go build -trimpath -ldflags '-s -w -checklinkname=0' -o "$build/package/assets/bootstrap-node-linux-amd64" ./cmd/bootstrap
     if($LASTEXITCODE){throw 'Linux relay build failed'}
-    $sources=@(Get-ChildItem android/src -Filter *.java -Recurse | ForEach-Object FullName)
-    if($testBuild){$sources+=@(Get-ChildItem android/test -Filter *.java -Recurse | ForEach-Object FullName)}
-    & "$JavaHome/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $androidJar -d "$build/classes" @sources
-    if($LASTEXITCODE){throw 'Android Java compilation failed'}
-    & "$JavaHome/bin/jar.exe" cf "$build/classes.jar" -C "$build/classes" .
-    & "$buildTools/d8.bat" --lib $androidJar --min-api 26 --output "$build/dex" "$build/classes.jar"
-    if($LASTEXITCODE){throw 'DEX compilation failed'}
     $manifest=Join-Path $project 'android/AndroidManifest.xml'
     if($testBuild){
         $package='org.p2pmessenger.app'
@@ -48,8 +41,18 @@ try {
         $content=$content.Replace('</manifest>',"<instrumentation android:name=`"$package.SmokeTest`" android:targetPackage=`"$testPackage`" /></manifest>")
         $manifest=Join-Path $build 'AndroidManifest.xml';[IO.File]::WriteAllText($manifest,$content)
     }
-    & "$buildTools/aapt2.exe" link -I $androidJar --manifest $manifest -o "$build/unsigned.apk"
+    & "$buildTools/aapt2.exe" compile --dir android/res -o "$build/resources.zip"
+    if($LASTEXITCODE){throw 'Android resource compilation failed'}
+    & "$buildTools/aapt2.exe" link -I $androidJar --manifest $manifest --java "$build/generated" --custom-package org.p2pmessenger.app -o "$build/unsigned.apk" "$build/resources.zip"
     if($LASTEXITCODE){throw 'Manifest compilation failed'}
+    $sources=@(Get-ChildItem android/src -Filter *.java -Recurse | ForEach-Object FullName)
+    $sources+=Join-Path $build 'generated/org/p2pmessenger/app/R.java'
+    if($testBuild){$sources+=@(Get-ChildItem android/test -Filter *.java -Recurse | ForEach-Object FullName)}
+    & "$JavaHome/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $androidJar -d "$build/classes" @sources
+    if($LASTEXITCODE){throw 'Android Java compilation failed'}
+    & "$JavaHome/bin/jar.exe" cf "$build/classes.jar" -C "$build/classes" .
+    & "$buildTools/d8.bat" --lib $androidJar --min-api 26 --output "$build/dex" "$build/classes.jar"
+    if($LASTEXITCODE){throw 'DEX compilation failed'}
     Copy-Item "$build/dex/classes.dex" "$build/package/classes.dex"
     & "$JavaHome/bin/jar.exe" uf "$build/unsigned.apk" -C "$build/package" classes.dex -C "$build/package" lib -C "$build/package" assets
     if($LASTEXITCODE){throw 'APK assembly failed'}
@@ -60,7 +63,7 @@ try {
         & "$JavaHome/bin/keytool.exe" -genkeypair -keystore $key -storepass android -keypass android -alias preview -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=fuse Preview'
         if($LASTEXITCODE){throw 'Preview signing key creation failed'}
     }
-    $apk=Join-Path $project "dist/android/fuse-0.5.1-preview-$suffix.apk"
+    $apk=Join-Path $project "dist/android/fuse-0.5.2-preview-$suffix.apk"
     & "$buildTools/apksigner.bat" sign --ks $key --ks-pass pass:android --key-pass pass:android --out $apk "$build/aligned.apk"
     if($LASTEXITCODE){throw 'APK signing failed'}
     & "$buildTools/apksigner.bat" verify --verbose $apk

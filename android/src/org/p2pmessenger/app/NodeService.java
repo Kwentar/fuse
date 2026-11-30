@@ -42,7 +42,7 @@ public final class NodeService extends Service {
         manager.createNotificationChannel(new NotificationChannel("network", "P2P соединение", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, NodeService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(this, "network").setSmallIcon(android.R.drawable.stat_sys_upload_done)
+        Notification notification = new Notification.Builder(this, "network").setSmallIcon(R.drawable.fuse_signal)
             .setContentTitle("fuse работает").setContentText("Приём сообщений и файлов • нажмите для открытия")
             .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",stop).build()).build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);

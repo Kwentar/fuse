@@ -71,7 +71,7 @@ try {
     $config.relay_nodes=@($network.relay_nodes)
     [IO.File]::WriteAllText($configPath,($config|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
     $processes+=Start-Process $exe -ArgumentList "--data-dir `"$data`" run" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/windows.log" -RedirectStandardError "$folder/windows.err"
-    $apk=if($physical){'dist/android/fuse-0.5.1-preview-test-arm64.apk'}else{'dist/android/fuse-0.5.1-preview-emulator-x86_64.apk'}
+    $apk=if($physical){'dist/android/fuse-0.5.2-preview-test-arm64.apk'}else{'dist/android/fuse-0.5.2-preview-emulator-x86_64.apk'}
     & $adb -s $Serial install -r $apk
     if($LASTEXITCODE){throw 'APK install failed'}
     & $adb -s $Serial shell pm grant --user current $testPackage android.permission.POST_NOTIFICATIONS

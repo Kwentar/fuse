@@ -75,7 +75,7 @@ pwsh -File scripts/build-gui.ps1
 pwsh -File scripts/build-android.ps1
 ```
 
-Результат: `dist/android/fuse-0.5.1-preview-arm64.apk`. Устанавливайте поверх прежней версии, сохраняя подпись и данные.
+Результат: `dist/android/fuse-0.5.2-preview-arm64.apk`. Устанавливайте поверх прежней версии, сохраняя подпись и данные.
 
 Платформенные списки работ: [Windows](gui/TODO.md), [Android](android/TODO.md). Полные инструкции: [Windows GUI](docs/gui-files.md), [Android](docs/android.md).
 
