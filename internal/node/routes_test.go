@@ -5,6 +5,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestRouteListenersUseProvidedAndroidInterfaces(t *testing.T) {
@@ -42,6 +43,10 @@ func TestSmartRoutingPrefersLAN(t *testing.T) {
 		t.Skip("requires a private LAN interface")
 	}
 	a.HandlePeerFound(peer.AddrInfo{ID: b.Host.ID(), Addrs: addresses})
+	// A recent relay fallback must not hide a subsequently discovered LAN peer.
+	a.routeMu.Lock()
+	a.routeChecked[b.Host.ID()] = time.Now()
+	a.routeMu.Unlock()
 	stream, route, e := a.smartStream(ctx, b.Host.ID(), fileProtocol)
 	if e != nil {
 		t.Fatal(e)

@@ -23,7 +23,10 @@ func (n *Node) loadFiles() error {
 		if e != nil {
 			return e
 		}
-		if r.Direction == "out" && r.Status != "delivered" && r.Status != "paused" {
+		if r.Hidden && r.Direction == "out" && r.Status != "delivered" {
+			r.Status = "cancelled"
+		}
+		if r.Direction == "out" && r.Status != "delivered" && r.Status != "paused" && r.Status != "cancelled" {
 			r.Status = "queued"
 		}
 		n.fileRecords[path] = r
@@ -42,7 +45,7 @@ func (n *Node) fileQueueLoop() {
 		}
 		rows, _ := n.Files("")
 		for _, r := range rows {
-			if r.Direction == "out" && r.Status == "queued" {
+			if r.Direction == "out" && r.Status == "queued" && !r.Hidden {
 				if n.startFileJob(r) != nil {
 					break
 				}

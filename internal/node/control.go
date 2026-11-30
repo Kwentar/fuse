@@ -11,14 +11,17 @@ import (
 )
 
 type Params struct {
-	Name    string             `json:"name,omitempty"`
-	Path    string             `json:"path,omitempty"`
-	Paths   []string           `json:"paths,omitempty"`
-	IDs     []string           `json:"file_ids,omitempty"`
-	Peer    string             `json:"peer_id,omitempty"`
-	Message *messaging.Message `json:"message,omitempty"`
-	ID      string             `json:"message_id,omitempty"`
-	Limit   int                `json:"limit,omitempty"`
+	Name        string             `json:"name,omitempty"`
+	Path        string             `json:"path,omitempty"`
+	Address     string             `json:"address,omitempty"`
+	Bootstrap   bool               `json:"bootstrap,omitempty"`
+	DeleteLocal bool               `json:"delete_local,omitempty"`
+	Paths       []string           `json:"paths,omitempty"`
+	IDs         []string           `json:"file_ids,omitempty"`
+	Peer        string             `json:"peer_id,omitempty"`
+	Message     *messaging.Message `json:"message,omitempty"`
+	ID          string             `json:"message_id,omitempty"`
+	Limit       int                `json:"limit,omitempty"`
 }
 
 func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) error) error {
@@ -42,13 +45,15 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			return e
 		}
 		return emit(map[string]string{"status": "saved"})
-	case "pause-files", "resume-files":
+	case "pause-files", "resume-files", "cancel-files":
 		if len(p.IDs) == 0 || len(p.IDs) > 128 {
 			return errors.New("INVALID_BATCH")
 		}
 		action := "pause"
 		if req.Method == "resume-files" {
 			action = "resume"
+		} else if req.Method == "cancel-files" {
+			action = "cancel"
 		}
 		for _, id := range p.IDs {
 			r := map[string]string{"file_id": id, "status": action}
@@ -60,6 +65,23 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
+	case "relays":
+		rows, e := n.Relays()
+		if e != nil {
+			return e
+		}
+		for _, address := range rows {
+			if e = emit(map[string]string{"address": address}); e != nil {
+				return e
+			}
+		}
+		return nil
+	case "relay-add", "relay-remove":
+		rows, e := n.UpdateRelay(p.Address, req.Method == "relay-remove", p.Bootstrap)
+		if e != nil {
+			return e
+		}
+		return emit(map[string]any{"address": p.Address, "relays": rows, "restart_required": true})
 	case "download-dir":
 		if p.Path != "" {
 			if e := n.SetDownloadDir(p.Path); e != nil {
@@ -90,10 +112,12 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
-	case "pause-file", "resume-file":
+	case "pause-file", "resume-file", "cancel-file":
 		action := "resume"
 		if req.Method == "pause-file" {
 			action = "pause"
+		} else if req.Method == "cancel-file" {
+			action = "cancel"
 		}
 		if e := n.FileAction(p.ID, action); e != nil {
 			return e
@@ -185,6 +209,22 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			return err
 		}
 		return e
+	case "delete-message":
+		if !messaging.ValidID(p.ID) {
+			return errors.New("INVALID_MESSAGE")
+		}
+		if e := n.Journal.Hide(p.ID); e != nil {
+			return e
+		}
+		return emit(map[string]string{"status": "deleted_locally"})
+	case "delete-file":
+		if !messaging.ValidID(p.ID) {
+			return errors.New("INVALID_FILE_ID")
+		}
+		if e := n.DeleteFile(p.ID, p.DeleteLocal); e != nil {
+			return e
+		}
+		return emit(map[string]string{"status": "deleted_locally"})
 	case "history":
 		if p.Limit <= 0 {
 			return errors.New("INVALID_LIMIT")

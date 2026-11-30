@@ -31,9 +31,6 @@ func (s *fileSession) close() {
 	}
 }
 func (s *fileSession) exchange(ctx context.Context, q fileRequest, data []byte) (reply fileReply, err error) {
-	if s.s != nil && s.route == "relay" && time.Since(s.opened) > 30*time.Second {
-		s.close()
-	}
 	if s.s == nil {
 		if !s.legacy {
 			s.s, s.route, err = s.n.openProtocol(ctx, s.p, fileSessionProtocol)
@@ -106,6 +103,10 @@ func (n *Node) transferFile(ctx context.Context, r *FileRecord, p peer.ID, f *os
 		if e := ctx.Err(); e != nil {
 			return e
 		}
+		if session.s != nil && session.route == "relay" && time.Since(session.opened) > 30*time.Second {
+			session.close()
+			needStatus = true // A new connection always reconciles the receiver's durable offset.
+		}
 		q := fileRequest{Version: 2, ID: r.ID, Name: r.Name, Size: r.Size, SHA: r.SHA, Offset: r.Progress}
 		var data []byte
 		switch {
@@ -155,6 +156,9 @@ func (n *Node) transferFile(ctx context.Context, r *FileRecord, p peer.ID, f *os
 			}
 			r.Progress = r.Size
 			r.Status = "delivered"
+			if r.CompletedAt == "" {
+				r.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
 			r.Error = ""
 			return n.saveFileRecord(*r)
 		case "resume":

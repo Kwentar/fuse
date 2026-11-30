@@ -35,6 +35,8 @@ type FileRecord struct {
 	Status      string  `json:"status"`
 	Path        string  `json:"path"`
 	Time        string  `json:"time"`
+	CompletedAt string  `json:"completed_at,omitempty"`
+	Hidden      bool    `json:"hidden,omitempty"`
 	Progress    int64   `json:"progress"`
 	Route       string  `json:"route,omitempty"`
 	Error       string  `json:"error,omitempty"`
@@ -185,6 +187,27 @@ func (n *Node) receiveFileOperation(s network.Stream, q fileRequest) {
 		respond("stored", r.Progress)
 		return
 	}
+	if r.Status == "cancelled" {
+		respond("cancelled", 0)
+		return
+	}
+	if q.Action == "cancel" {
+		if r.Path != "" {
+			if e = os.Remove(r.Path); e != nil && !os.IsNotExist(e) {
+				respond("STORAGE_ERROR", r.Progress)
+				return
+			}
+		}
+		r.Status = "cancelled"
+		r.HashState = nil
+		r.Error = ""
+		if n.saveFileRecord(r) != nil {
+			respond("STORAGE_ERROR", r.Progress)
+			return
+		}
+		respond("cancelled", r.Progress)
+		return
+	}
 	if q.Action == "status" {
 		respond("resume", r.Progress)
 		return
@@ -206,7 +229,7 @@ func (n *Node) receiveFileOperation(s network.Stream, q fileRequest) {
 			return
 		}
 		if r.Size == 0 {
-			f, e := os.OpenFile(r.Path, os.O_CREATE|os.O_WRONLY, 0600)
+			f, e := securefs.OpenPrivateFile(r.Path, os.O_CREATE|os.O_WRONLY)
 			if e != nil {
 				respond("STORAGE_ERROR", 0)
 				return
@@ -219,6 +242,9 @@ func (n *Node) receiveFileOperation(s network.Stream, q fileRequest) {
 			}
 		}
 		r.Status = "stored"
+		if r.CompletedAt == "" {
+			r.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
 		r.HashState = nil
 		if n.saveFileRecord(r) != nil {
 			respond("STORAGE_ERROR", r.Progress)
@@ -236,7 +262,7 @@ func (n *Node) receiveFileOperation(s network.Stream, q fileRequest) {
 		respond("INVALID_CHUNK", r.Progress)
 		return
 	}
-	f, e := os.OpenFile(r.Path, os.O_CREATE|os.O_RDWR, 0600)
+	f, e := securefs.OpenPrivateFile(r.Path, os.O_CREATE|os.O_RDWR)
 	if e != nil {
 		respond("STORAGE_ERROR", r.Progress)
 		return
@@ -329,7 +355,7 @@ func (n *Node) QueueFile(p peer.ID, path, id string) (FileRecord, error) {
 		return existing, nil
 	}
 	r = FileRecord{Version: 2, ID: id, Name: filepath.Base(path), Size: st.Size(), Peer: p.String(), Direction: "out", Status: "queued", Path: path, Time: time.Now().UTC().Format(time.RFC3339Nano)}
-	if len(r.Name) > 255 {
+	if len(r.Name) == 0 || len(r.Name) > 255 || !utf8.ValidString(r.Name) || strings.ContainsAny(r.Name, "/\\\x00\r\n") {
 		return r, errors.New("INVALID_FILE_NAME")
 	}
 	if e = n.saveFileRecord(r); e != nil {
@@ -353,18 +379,33 @@ func (n *Node) FileAction(id, action string) error {
 		r = n.fileRecords[n.fileRecordPath("out", r.Peer, r.ID)]
 		n.fileStateMu.Unlock()
 		cancel := n.fileJobs[id]
+		if action == "cancel" {
+			if r.Status == "delivered" {
+				return nil
+			}
+			r.Status = "cancelled"
+			r.Error = ""
+			if e := n.saveFileRecord(r); e != nil {
+				return e
+			}
+			if cancel != nil {
+				cancel()
+			}
+			n.cancelRemote(r)
+			return nil
+		}
 		if action == "pause" {
 			if cancel != nil {
 				cancel()
 				return nil
 			}
-			if r.Status != "delivered" {
+			if r.Status != "delivered" && r.Status != "cancelled" {
 				r.Status = "paused"
 				return n.saveFileRecord(r)
 			}
 			return nil
 		}
-		if r.Status == "delivered" {
+		if r.Status == "delivered" || r.Status == "cancelled" {
 			return nil
 		}
 		if cancel != nil {
@@ -396,7 +437,7 @@ func (n *Node) startFileJob(r FileRecord) error {
 	n.fileStateMu.Lock()
 	r = n.fileRecords[n.fileRecordPath("out", r.Peer, r.ID)]
 	n.fileStateMu.Unlock()
-	if r.Status != "queued" {
+	if r.Status != "queued" || r.Hidden {
 		return nil
 	}
 	r.Status = "preparing"
@@ -411,6 +452,13 @@ func (n *Node) startFileJob(r FileRecord) error {
 		defer cancel()
 		defer func() { n.jobsMu.Lock(); delete(n.fileJobs, r.ID); n.jobsMu.Unlock(); n.wakeFiles() }()
 		if e := n.runFile(ctx, &r); e != nil {
+			n.fileStateMu.Lock()
+			current := n.fileRecords[n.fileRecordPath("out", r.Peer, r.ID)]
+			cancelled := current.Status == "cancelled"
+			n.fileStateMu.Unlock()
+			if cancelled {
+				return
+			}
 			r.Status = "paused"
 			if n.ctx.Err() != nil {
 				r.Status = "queued"

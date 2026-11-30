@@ -210,7 +210,9 @@ func (n *Node) smartStream(ctx context.Context, p peer.ID, proto protocol.ID) (n
 	last := n.routeChecked[p]
 	local := append([]ma.Multiaddr{}, n.lanPeers[p]...)
 	n.routeMu.Unlock()
-	if time.Since(last) < 30*time.Second {
+	// A relay failure is cached briefly, but newly discovered LAN addresses
+	// always get a chance first (mDNS may arrive after the relay connection).
+	if time.Since(last) < 30*time.Second && len(local) == 0 {
 		if s, route, e := n.baseStream(ctx, p, proto); e == nil {
 			n.setRoute(p, "connected", route)
 			return s, route, nil

@@ -1,5 +1,95 @@
 # Журнал проверок Fuse
 
+<a id="run-scroll-performance-20261127"></a>
+## RUN-2026-11-27-006 — Производительность скроллинга macOS
+
+Источник: [REQ-2026-11-27-SCROLL-PERFORMANCE](REQUESTS.md#req-scroll-performance-20261127), TASK-MAC-005. База `16a62d1` с локальными изменениями до итогового commit/push.
+
+- Найдены периодические Published-замены неизменённых массивов, NSDataDetector в body и отсутствие общего thumbnail cache. Добавлены Equatable для NodeStatus/составных типов, conditional assignment, LRU до 500 текстов, NSCache до 256 изображений/64 МиБ и shared in-flight tasks.
+- `scripts/test-macos-ui.sh` — PASS; новый тест создаёт PNG, генерирует thumbnail и подтверждает, что второй вызов возвращает тот же NSImage по identity. Прежние await warnings в тестах не влияют на результат.
+- `GO=... scripts/build-macos.sh` — PASS, подпись проверена. Перед установкой 0 незавершённых передач; прежняя `.app` сохранена локально, профиль не заменялся. Новая сборка установлена и запущена из `/Applications/Fuse.app`.
+
+Не измерялись FPS/Time Profiler и не проводился ручной скроллинг длинной истории. Поэтому зафиксировано устранение конкретных структурных причин, а не доказанное отсутствие любых рывков. TASK-MAC-005 остаётся для пользовательской приёмки.
+
+<a id="run-mac-ux-complete-20261127"></a>
+## RUN-2026-11-27-005 — Выбранные macOS-функции
+
+Источник: [REQ-2026-11-27-MAC-UX-COMPLETE](REQUESTS.md#req-mac-ux-complete-20261127). База `3e197a6`, ветка `add-macos-client`; остальные ручные проверки пользователь исключил из этого этапа.
+
+- Реализованы http/https links, copy message/file, cancel file/batch, local hide/delete с файловой галочкой по умолчанию и новая orange/graphite иконка. Windows/Android TODO дополнены только отсутствующим паритетом; Android не получает desktop-окна или несвойственный file clipboard.
+- `go test ./internal/storage ./internal/node ./internal/cli -count=1 -timeout=5m` — PASS: persisted cancelled/reload, исходник, partial receiver cleanup, delivered race guard, deleteLocal true/false, hidden dedup/restart.
+- `scripts/test-macos-ui.sh` — PASS, включая staged cancel marker. Прежние предупреждения о лишних `await` в тестах не относятся к новой логике.
+- `scripts/build-macos.sh` — PASS, вся новая SwiftUI-вьюха и иконка компилируются, `.app` подписан. `AppIcon.icns` преобразован в PNG 1024×1024 и визуально проверен.
+
+Финальные `go test ./... -count=1 -timeout=5m` и `go vet ./...` — PASS; повторная сборка и два smoke-запуска — PASS. pi-lens для семи затронутых Swift-файлов — 0 diagnostics. Относительные Markdown-ссылки и diff проверяются перед коммитом. Не заявляются ручной клик по ссылке, вставка скопированного файла в Finder, контекстное удаление в GUI и реальная сетевая гонка cancel/delivered; автотесты покрывают логику, но не эти жесты.
+
+## RUN-2026-11-27-004 — Сверка бэклога
+
+Изменены только Markdown. Код Windows/macOS/Android сопоставлен с пунктами задач; статусы macOS исправлены по коду и скриншотам установленной версии. Платформенные TODO проверены на ссылки TASK-CHAT-001/002/003, TASK-FILES-001–006, TASK-RELAY-001/002/003 и Android TASK-NET-001. Относительные ссылки и `git -c core.whitespace=cr-at-eol diff --check` проверяются перед коммитом. Новые тесты, сборки и приёмка устройств для этой документной правки не запускались.
+
+<a id="run-mac-install-thumbnails-20261127"></a>
+## RUN-2026-11-27-003 — Установка, MIT и реальные миниатюры
+
+Источник: [REQ-2026-11-27-MIT-LICENSE](REQUESTS.md#req-mit-license-20261127), TASK-MAC-004, TASK-OSS-001. База `1be7492` с последующими локальными правками до итогового commit/push.
+
+- Добавлен MIT LICENSE; README/SPEC обновлены, TASK-OSS-001 закрыта.
+- Первая версия QuickLookThumbnailing не вернула результат: отдельный тест завис на 60 секунд. Заменена на `CGImageSource` и `AVAssetImageGenerator`; отладочные NSLog затем удалены. `nonisolated` генерация выполняется вне MainActor.
+- Реальный доступный PNG из пользовательской истории: отдельный thumbnail 72×128 создан успешно, затем фактическая миниатюра визуально подтверждена в Fuse. Отсутствующий JPG корректно остаётся иконкой-заглушкой. Реальное доступное видео: первый кадр 128×72 создан успешно. Полный визуальный сценарий видео в чате отдельно не прокликивался.
+- `scripts/build-macos.sh` — PASS без нового actor-isolation warning; `scripts/test-macos-ui.sh` — PASS; pi-lens для `TransferPanels.swift` — 0 diagnostics; `git diff --check` — PASS.
+- Перед обновлением проверено 0 незавершённых передач. Прежнее приложение сохранено локально в игнорируемом `.build/installed-backups`, пользовательский профиль не заменялся. Новая сборка установлена в `/Applications/Fuse.app`, codesign проверен, процесс и новая компоновка визуально подтверждены скриншотом. Скриншот и личные файлы не включаются в Git.
+
+Ограничения: multi-relay и полная ручная навигация не проверялись; Windows/Android/VPS не затрагивались.
+
+<a id="run-mac-simplify-oss-20261127"></a>
+## RUN-2026-11-27-002 — Упрощение UI и open-source оформление
+
+Источник: [REQ-2026-11-27-MAC-SIMPLIFY-OSS](REQUESTS.md#req-mac-simplify-oss-20261127), TASK-MAC-004, TASK-OSS-001.
+Устройство / ОС: Mac, macOS arm64, Swift/SDK Command Line Tools, Go 1.27.3. База `5350769`, ветка `add-macos-client`; изменения до итогового commit/push локальные.
+
+- Сделан скриншот установленного предыдущего UI через ScreenCaptureKit; найдены визуальные дубли и перегруженные завершённые карточки. Координатные клики не меняли UI, System Events сообщил отсутствие Accessibility для osascript; управление приложением этим аудитом не считается проверенным.
+- Реализованы постоянная левая файловая панель, компактные карточки, оранжевый selection, зелёный успешный статус, Quick Look thumbnails, toast и multi-relay composer. Убраны лишние кнопки и подпись о серверах. Проверен компилятором весь SwiftUI-код, включая новый `TransferPanels.swift`.
+- `scripts/test-macos-ui.sh` — PASS, включая roundtrip нескольких relay; прежние предупреждения о лишних `await` в тестах сохраняются. `GO=... scripts/build-macos.sh` — PASS, подпись `.app` проверена; QuickLookThumbnailing подключён явно.
+- Два `smoke-macos.py` запуска с временным профилем/loopback — PASS. Пользовательский профиль не использовался для smoke. Это не визуальная приёмка новой компоновки.
+- `lens_diagnostics source=lsp` для шести изменённых Swift-файлов — 0 diagnostics. Ранее показанные 10 warnings относятся к существующему CLI stdout, `math/rand/v2` для несекретного reconnect backoff и ложной эвристике WaitGroup в goroutine/callback; изменения UI их не увеличивают. Покрытие Marksman отдельных Markdown неполное, поэтому документы проверены дополнительно.
+- Автоматическая проверка относительных Markdown-ссылок — PASS; `git -c core.whitespace=cr-at-eol diff --check` — PASS. README, CONTRIBUTING, SECURITY и платформенные TODO добавлены в упаковку исходников.
+
+Ограничения: новая сборка ещё не установлена поверх `/Applications/Fuse.app`: попытка graceful quit была отменена пользователем, принудительное завершение не применялось. Quick Look на реальных изображениях/видео, multi-relay отправка и новая визуальная компоновка не прошли ручную приёмку. Windows/Android не изменялись, физические устройства/VPS не проверялись. Лицензия не выбрана; TASK-OSS-001 остаётся открытой.
+
+<a id="run-mac-nearby-relay-20261127"></a>
+## RUN-2026-11-27-001 — macOS UI, completed_at, LAN cache и relay
+
+Источник: [REQ-2026-11-27-MAC-NEARBY-RELAY](REQUESTS.md#req-mac-nearby-relay-20261127), TASK-FILES-001/003, TASK-RELAY-001/002/003, TASK-MAC-004.
+Устройство / ОС: Mac, macOS arm64, Command Line Tools Swift/SDK, Go 1.27.3. Базовый коммит `d13c529`; ветка `add-macos-client`, все изменения этого этапа локальные до итогового commit/push. Перед работой выполнены fetch и `pull --ff-only`, исходное дерево было чистым.
+
+- Изучены предоставленный React PeerDrop и SwiftUI/AppKit Fuse. Реализованы оранжевые разделы, сортировка `completed_at ?? time`, общий прогресс текущей пачки, локальные дата/время и сохранение UTC completion в ядре. Старые записи без `completed_at` остаются читаемыми; wire 2.1/2.0 не изменён.
+- `go test ./... -count=1 -timeout=5m` — PASS, включая новые проверки completion у отправителя/получателя, relay config/dedup/remove и LAN после свежего relay-cache. `go vet ./...` — PASS.
+- `scripts/test-macos-ui.sh` — PASS: прежние bridge/file/queue проверки, newest-first, completion date, aggregate progress, `Fuse relay v1` и `restart_required`. Сохранённые предупреждения Swift о лишних `await` в тестах не являются новыми ошибками.
+- `GO=... scripts/build-macos.sh` — PASS: собраны GUI/helper arm64, Linux x86_64 bootstrap-node и SSH-ресурсы, ad-hoc `codesign --verify --deep --strict` прошёл. Встроенная инструкция совпадает с исходником, Linux binary опознан как статический ELF x86-64, shell-сценарии проходят `bash -n`.
+- `python3 scripts/smoke-macos.py --bootstrap-core .build/smoke-bootstrap` — PASS дважды: настоящий GUI, собственный helper, временный loopback-bootstrap, сохранение ID/backup. Тестовые процессы завершены, пользовательские профиль и серверы не использовались.
+- Изолированный mock `ssh`/`scp`/`pbcopy` без сети — PASS: сценарий дошёл до `FUSE_RELAY`, сформировал ожидаемый `/dns4/.../p2p/...` и скопировал его. Реальные SSH-команды серверу при этом не отправлялись.
+- `git -c core.whitespace=cr-at-eol diff --check` — PASS после сохранения исходных CRLF/LF стилей. Публичные defaults и секреты не изменялись; SSH-ключи, `.env_server` и пользовательский config не читались.
+
+Ограничения: полный визуальный сценарий нового UI не записан, физические Android/Windows и Wi-Fi isolation не проверялись. SSH-сценарий проверен синтаксически и собран в `.app`, но новый VPS не создавался, firewall не менялся, реальная relay-резервация/передача через новый узел не выполнялась. Windows/Android UI для relay и отдельная кнопка «Я рядом» не реализованы. Это не завершает TASK-NET-001, TASK-MAC-003/004 и межплатформенные части relay.
+
+<a id="run-macos-import-20261118"></a>
+## RUN-2026-11-18-002 — Перенос и проверка macOS-клиента
+
+Источник: [REQ-2026-11-18-MACOS-IMPORT](REQUESTS.md#req-macos-import-20261118), TASK-MAC-001/002.
+Устройство / ОС: Mac, macOS 15.7.3 arm64, Command Line Tools Swift 6.2.3, SDK MacOSX15.4, Go 1.27.3.
+База: `9f8828bbf8ad7a63225b2f01fe4e351ee2777649`, рабочая ветка `add-macos-client`. Проверяется эта база с локальным переносом macOS и перечисленными изменениями общего ядра, а не неизменённый базовый коммит.
+
+- Клон получен из указанного пользователем Kwentar/fuse. После отдельного уведомления пользователя выполнены fetch и fast-forward с `b99cb88` до `9f8828b`; прочитаны новые требования чата, файлов и relay. Они сохранены в общем бэклоге.
+- `go test ./... -count=1 -timeout=5m` — PASS на Mac, включая новый backup/сохранение ID, IPC/securefs, файловые границы и восстановление; прежние тесты fallback 2.0, очереди и экспорта входят в прогон. `go vet ./...` — PASS.
+- `SDK=... scripts/test-macos-ui.sh` — PASS: конкурентные pipes, Unicode и буквальные аргументы, JSONL при ненулевом exit, Int64 выше 2^53, потоковое сохранение, 1010 путей и долговечные UUID/пауза. Компилятор сообщает о лишних await в перенесённых тестах; ошибок нет.
+- `GO=... SDK=... scripts/build-macos.sh` — PASS: собраны GUI/helper arm64, ad-hoc подпись прошла `codesign --verify --deep --strict`. Встроенные defaults пусты, bundle ID и имя helper сохранены, инструкция внутри .app совпадает с исходником.
+- `go build -o .build/smoke-bootstrap ./cmd/bootstrap`; `python3 scripts/smoke-macos.py --bootstrap-core .build/smoke-bootstrap` — PASS дважды. Настоящий GUI запускает собственный helper, тот подключается к временной loopback-инфраструктуре, сохраняет Peer ID/ключ и создаёт корректный backup. Все тестовые процессы завершены, временные профили/загрузки удалены; пользовательский профиль не использовался.
+- `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o .build/windows-tests/ ./...` и аналогично `GOOS=linux` — PASS. Это компиляция тестов, не их исполнение на Windows/Linux.
+- `CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w -checklinkname=0" -o .build/android-messenger.so ./cmd/client` — PASS: собрано Android-ядро; APK и исполнение на устройстве не проверялись.
+- `bash -n` трёх macOS shell-скриптов и `PYTHONPYCACHEPREFIX=.build/pycache python3 -m py_compile` новых Python-сценариев — PASS. Первая проверка Python без переопределения cache упёрлась в недоступный системный каталог кеша; повтор использует игнорируемый каталог проекта.
+- Состав публикуемых файлов проверен на известные личные пути, адреса/ID прежних серверов, блоки приватных ключей и токены; совпадений не найдено. `git check-ignore` подтвердил исключение macOS build-каталогов и UI-состояния профиля. Публичные defaults проверены на пустые массивы, go.mod/go.sum не изменены. Полные логи остаются локально.
+
+Ограничения: физические Windows/Android, Intel/macOS 14, публичный relay нового клона, 10 ГиБ и полный прогон UI-жестов на этом этапе не проверялись. Готовые сборки/архивы/Releases не публикуются. PowerShell-упаковка получила правило отбора macOS-исходников; исполнение PowerShell-скрипта на этом Mac не заявляется. `git push -u origin add-macos-client` — PASS через существующую SSH-авторизацию. `git ls-remote origin refs/heads/add-macos-client` и локальный HEAD совпали: `48f88411cf334e1afa9585ca51ccc94c4aa5964a`; рабочее дерево после отправки чистое, upstream `origin/add-macos-client`. Публикуемые исходники проверялись по точным blob-объектам индекса; использованы публичный ник и noreply-email автора из истории репозитория. Эта итоговая запись и закрытие TASK-MAC-001/002 добавляются отдельным документирующим коммитом.
+
 <a id="run-backlog-20261118"></a>
 ## RUN-2026-11-18-001 — Синхронизация Git и общий бэклог клиентов
 

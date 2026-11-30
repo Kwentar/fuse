@@ -13,6 +13,7 @@ try {
     $rules=@{
         'cmd'=@('.go'); 'internal'=@('.go'); 'tests'=@('.go')
         'gui'=@('.cs'); 'android'=@('.java','.xml')
+        'macos'=@('.swift','.py','.plist','.html')
         'scripts'=@('.py','.ps1','.sh')
     }
     foreach($dir in $rules.Keys) {
@@ -25,7 +26,7 @@ try {
     }
     $files+=@(Get-ChildItem configs/*.example.json,deploy/*.service,docs/*.md,specs/*.md -File)
     $files+=@(Get-Item internal/config/default-network.json,scripts/requirements-tools.txt)
-    foreach($optional in @('AGENTS.md','REQUESTS.md','SPEC.md','BACKLOG.md','CHANGELOG.md','RUNLOG.md','LICENSE','NOTICE','.gitattributes','.env.example')) {
+    foreach($optional in @('AGENTS.md','REQUESTS.md','SPEC.md','BACKLOG.md','CHANGELOG.md','RUNLOG.md','LICENSE','NOTICE','CONTRIBUTING.md','SECURITY.md','gui/TODO.md','android/TODO.md','.gitattributes','.env.example')) {
         if(Test-Path -LiteralPath $optional -PathType Leaf){$files+=Get-Item -LiteralPath $optional}
     }
     $files=@($files | Sort-Object FullName -Unique)

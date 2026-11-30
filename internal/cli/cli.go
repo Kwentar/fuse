@@ -27,7 +27,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 func Main(args []string) int {
 	code, err := run(args)
@@ -58,6 +58,7 @@ func run(args []string) (int, error) {
 	machine := false
 	limit := 50
 	stdin := false
+	gui := false
 	pos := []string{}
 	for i := 0; i < len(args); i++ {
 		s := args[i]
@@ -85,6 +86,8 @@ func run(args []string) (int, error) {
 			}
 		case "--stdin":
 			stdin = true
+		case "--gui":
+			gui = true
 		default:
 			pos = append(pos, s)
 		}
@@ -114,7 +117,7 @@ func run(args []string) (int, error) {
 	if e != nil {
 		return 6, e
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer cancel()
 	command := pos[0]
 	if command == "init" {
@@ -139,6 +142,12 @@ func run(args []string) (int, error) {
 		c, e := config.LoadClient(filepath.Join(dir, "config.json"))
 		if e != nil {
 			return 6, fmt.Errorf("NODE_NOT_READY: run init and configure the data directory: %w", e)
+		}
+		if gui {
+			if e = prepareGUIProfile(dir); e != nil {
+				return 6, e
+			}
+			c.SmartRouting = true
 		}
 		n, e := node.Open(ctx, dir, c, func(p peer.ID, m messaging.Message) {
 			if !machine {
@@ -177,9 +186,9 @@ func run(args []string) (int, error) {
 		}
 		p.ID = pos[1]
 		p.Path = pos[2]
-	case "pause-files", "resume-files":
+	case "pause-files", "resume-files", "cancel-files":
 		if len(pos) != 1 || !stdin {
-			return 2, errors.New("USAGE: pause-files|resume-files --stdin")
+			return 2, errors.New("USAGE: pause-files|resume-files|cancel-files --stdin")
 		}
 		b, e := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
 		if e != nil {
@@ -187,6 +196,21 @@ func run(args []string) (int, error) {
 		}
 		if e = wire.Decode(b, &p.IDs); e != nil {
 			return 2, e
+		}
+	case "relays":
+		if len(pos) != 1 {
+			return 2, errors.New("USAGE: relays")
+		}
+	case "relay-add", "relay-remove":
+		if len(pos) < 2 || len(pos) > 3 {
+			return 2, errors.New("USAGE: relay-add|relay-remove MULTIADDR [--bootstrap]")
+		}
+		p.Address = pos[1]
+		if len(pos) == 3 {
+			if pos[2] != "--bootstrap" {
+				return 2, errors.New("USAGE: relay-add|relay-remove MULTIADDR [--bootstrap]")
+			}
+			p.Bootstrap = true
 		}
 	case "download-dir":
 		if len(pos) > 2 {
@@ -207,7 +231,7 @@ func run(args []string) (int, error) {
 		if e = wire.Decode(b, &p.Paths); e != nil {
 			return 2, e
 		}
-	case "pause-file", "resume-file":
+	case "pause-file", "resume-file", "cancel-file":
 		if len(pos) != 2 || !messaging.ValidID(pos[1]) {
 			return 2, errors.New("INVALID_FILE_ID")
 		}
@@ -280,6 +304,22 @@ func run(args []string) (int, error) {
 			return 2, errors.New("INVALID_MESSAGE_ID")
 		}
 		p.ID = pos[1]
+	case "delete-message":
+		if len(pos) != 2 || !messaging.ValidID(pos[1]) {
+			return 2, errors.New("INVALID_MESSAGE_ID")
+		}
+		p.ID = pos[1]
+	case "delete-file":
+		if len(pos) < 2 || len(pos) > 3 || !messaging.ValidID(pos[1]) {
+			return 2, errors.New("INVALID_FILE_ID")
+		}
+		p.ID = pos[1]
+		if len(pos) == 3 {
+			if pos[2] != "--delete-local" {
+				return 2, errors.New("USAGE: delete-file ID [--delete-local]")
+			}
+			p.DeleteLocal = true
+		}
 	case "history":
 		if len(pos) > 2 {
 			return 2, errors.New("USAGE: history [PEER_ID]")

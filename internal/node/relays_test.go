@@ -1,0 +1,59 @@
+package node
+
+import (
+	"crypto/rand"
+	"fmt"
+	"fuse/internal/config"
+	"fuse/internal/securefs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+func TestRelayConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	if e := os.Chmod(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	key, _, e := crypto.GenerateEd25519Key(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id, e := peer.IDFromPrivateKey(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	address := fmt.Sprintf("/dns4/relay.example/tcp/4001/p2p/%s", id)
+	c := config.DefaultClient()
+	c.Bootstrap = []string{address}
+	if e = securefs.WriteJSON(filepath.Join(dir, "config.json"), c); e != nil {
+		t.Fatal(e)
+	}
+	n := &Node{dir: dir}
+	rows, e := n.UpdateRelay(address, false, true)
+	if e != nil || len(rows) != 1 || rows[0] != address {
+		t.Fatal(rows, e)
+	}
+	rows, e = n.UpdateRelay(address, false, false)
+	if e != nil || len(rows) != 1 {
+		t.Fatal("duplicate relay", rows, e)
+	}
+	stored, e := config.LoadClient(filepath.Join(dir, "config.json"))
+	if e != nil || len(stored.Bootstrap) != 1 || len(stored.Relays) != 1 {
+		t.Fatal("unrelated settings changed", stored, e)
+	}
+	if _, e = n.UpdateRelay("not-a-multiaddr", false, false); e == nil {
+		t.Fatal("invalid relay accepted")
+	}
+	rows, e = n.UpdateRelay(address, true, true)
+	if e != nil || len(rows) != 0 {
+		t.Fatal(rows, e)
+	}
+	stored, e = config.LoadClient(filepath.Join(dir, "config.json"))
+	if e != nil || len(stored.Bootstrap) != 0 || len(stored.Relays) != 0 {
+		t.Fatal("remove damaged other settings", stored, e)
+	}
+}

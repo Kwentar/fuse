@@ -31,12 +31,14 @@ type Event struct {
 	Status    string             `json:"status"`
 	Code      string             `json:"code,omitempty"`
 	Route     string             `json:"route,omitempty"`
+	Hidden    bool               `json:"hidden,omitempty"`
 }
 type entry struct {
 	offset              int64
 	length              int
 	hash                [32]byte
 	status, code, route string
+	hidden              bool
 	peer, direction, id string
 	order               int
 }
@@ -163,6 +165,17 @@ func (j *Journal) apply(e Event, offset int64, length int) error {
 		j.index[k] = &entry{offset: offset, length: length, hash: e.Message.Hash(), status: e.Status, order: len(j.index), peer: e.Peer, direction: e.Direction, id: e.ID}
 		return nil
 	}
+	if e.Kind == "hide" {
+		if e.Message != nil {
+			return errors.New("invalid hide event")
+		}
+		v, ok := j.index[k]
+		if !ok {
+			return errors.New("orphan hide event")
+		}
+		v.hidden = true
+		return nil
+	}
 	if e.Kind != "status" || e.Message != nil || e.Direction != "out" {
 		return errors.New("invalid journal event")
 	}
@@ -217,6 +230,7 @@ func (j *Journal) read(v *entry) (Event, error) {
 		return e, err
 	}
 	e.Status, e.Code, e.Route = v.status, v.code, v.route
+	e.Hidden = v.hidden
 	return e, nil
 }
 func (j *Journal) Receive(p peer.ID, m messaging.Message) (string, error) {
@@ -282,12 +296,25 @@ func (j *Journal) Outgoing(id string) (Event, error) {
 	return Event{}, errors.New("MESSAGE_NOT_FOUND")
 }
 
+// Hide removes a message from visible history while retaining its ID/hash for deduplication.
+// It never sends a network deletion to the peer.
+func (j *Journal) Hide(id string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, v := range j.index {
+		if v.id == id {
+			return j.append(Event{Version: 1, Kind: "hide", Direction: v.direction, Peer: v.peer, ID: id, LocalTime: time.Now().UTC().Format(time.RFC3339Nano)})
+		}
+	}
+	return errors.New("MESSAGE_NOT_FOUND")
+}
+
 // History snapshots only offsets/status metadata, then emits bounded individual rows.
 func (j *Journal) History(p string, limit int, emit func(Event) error) error {
 	j.mu.Lock()
 	entries := make([]entry, 0)
 	for _, v := range j.index {
-		if p == "" || v.peer == p {
+		if !v.hidden && (p == "" || v.peer == p) {
 			entries = append(entries, *v)
 		}
 	}
