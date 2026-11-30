@@ -42,6 +42,8 @@ outbox/
 **/files/*.bin
 .atomic-*
 config.android-next.json
+windows-queue.json
+windows-ui.lock
 
 # Generated artifacts and editor state
 *.apk

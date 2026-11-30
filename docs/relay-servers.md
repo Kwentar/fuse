@@ -34,6 +34,63 @@
 
 `internal/config/default-network.json` задаёт встроенные серверы для новых профилей в будущих сборках. Изменение этого файла не меняет настройки уже запущенных клиентов.
 
+<a id="windows"></a>
+## Windows: существующий relay и собственная нода
+
+В Windows кнопка **Relay…** открывает сохранённые адреса. Добавление/удаление может одновременно менять bootstrap; остальные настройки профиля сохраняются. После изменения нажмите «Перезапустить сеть». Это перезапускает только ядро, запущенное текущим Fuse; отдельно запущенный процесс требуется перезапустить самостоятельно. «Поделиться relay…» в чате даёт выбрать несколько адресов. Формат совместим с Mac: `Fuse relay v1`, по одному multiaddr на строку. Нажатие «Добавить relay…» у такого сообщения открывает подтверждение, автоматического импорта нет.
+
+Для создания своей ноды выбран административный сценарий через PowerShell/OpenSSH на **новом Linux x86_64/systemd-сервере**. Кнопка в приложении показывает эту инструкцию; GUI не хранит SSH-реквизиты. `scripts/provision-relay.sh` — интерактивный macOS-сценарий, его не нужно запускать на самом сервере.
+
+Соберите серверный бинарник из корня клона:
+
+```powershell
+. ./scripts/go-env.ps1
+$previousTargetOS = $env:GOOS
+$previousTargetArch = $env:GOARCH
+try {
+    $env:GOOS = 'linux'
+    $env:GOARCH = 'amd64'
+    New-Item -ItemType Directory -Force .local | Out-Null
+    go build -trimpath -o .local/bootstrap-node-linux-amd64 ./cmd/bootstrap
+    if ($LASTEXITCODE) { throw 'Relay build failed' }
+} finally {
+    $env:GOOS = $previousTargetOS
+    $env:GOARCH = $previousTargetArch
+}
+```
+
+Дальше действия выполняются администратором явно. В примерах замените `admin@relay.example` на свой SSH-адрес; fingerprint проверяется перед первым подключением, пароль вводится только в терминале.
+
+```powershell
+scp .local/bootstrap-node-linux-amd64 deploy/bootstrap-node.service configs/bootstrap.example.json admin@relay.example:~/
+ssh admin@relay.example
+```
+
+На новом сервере проверьте архитектуру, systemd и отсутствие прежней установки. При существующем `/opt/p2pmessenger` или unit остановитесь и подготовьте отдельный план обновления с сохранением Peer ID. Для чистого сервера:
+
+```sh
+test "$(uname -m)" = x86_64 || exit 1
+command -v systemctl || exit 1
+test ! -e /opt/p2pmessenger || exit 1
+test ! -e /etc/systemd/system/p2pmessenger-bootstrap.service || exit 1
+sudo install -d /opt/p2pmessenger
+sudo install -m 0755 ~/bootstrap-node-linux-amd64 /opt/p2pmessenger/bootstrap-node
+sudo install -m 0644 ~/bootstrap.example.json /opt/p2pmessenger/config.json
+sudoedit /opt/p2pmessenger/config.json
+```
+
+В редакторе замените пример `announce_addrs` своим публичным адресом и проверьте `listen_addrs`/свободный порт. Только после сохранения правильной конфигурации:
+
+```sh
+sudo install -m 0644 ~/bootstrap-node.service /etc/systemd/system/p2pmessenger-bootstrap.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now p2pmessenger-bootstrap.service
+sudo systemctl is-active p2pmessenger-bootstrap.service
+sudo journalctl -u p2pmessenger-bootstrap.service -n 40 --no-pager
+```
+
+Возьмите публичный `peer_id` из журнала и добавьте multiaddr в Fuse. Входящий relay-порт в облаке/firewall администратор разрешает отдельно. Сохраните серверный каталог состояния, не копируйте приватный ключ в клиент. Этот Windows-сценарий документирован, **на реальном VPS не выполнялся**; приёмка остаётся в TASK-RELAY-003.
+
 ## Настройка публичной сборки
 
 В репозитории `internal/config/default-network.json` содержит пустые массивы. Общедоступные серверы проекта не предоставляются. Для собственной сборки укажите свои `bootstrap_nodes` и `relay_nodes` перед компиляцией; Android также упаковывает этот файл в assets. На Windows можно настроить эти массивы в `config.json` профиля после `init`.

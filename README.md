@@ -22,7 +22,7 @@
 | Платформа | Клиент | Состояние |
 | --- | --- | --- |
 | macOS 14+, Apple Silicon | SwiftUI/AppKit + Go helper | Собирается и проходит локальные проверки; ручная межплатформенная приёмка продолжается |
-| Windows x64 | C# WinForms + Go | Исходники и сценарии сборки; текущий GUI требует отдельной проверки |
+| Windows x64 | C# WinForms + Go | Лента, файловая очередь и relay UI; сборка и локальные автотесты пройдены, межплатформенная приёмка открыта |
 | Android 8+, ARM64 | Java + общее Go-ядро | Preview; физический LAN-тест остаётся открытым |
 | Linux x86_64 | bootstrap/DHT/Circuit Relay v2 | Инфраструктурный узел без пользовательского GUI |
 
@@ -35,7 +35,6 @@
 ```sh
 git clone https://github.com/Kwentar/fuse.git
 cd fuse
-git checkout add-macos-client
 scripts/setup-go-macos.sh
 scripts/build-macos.sh
 open "dist/macos-0.4.1-arm64/Fuse.app"
@@ -59,9 +58,12 @@ GO=/absolute/path/to/go scripts/build-macos.sh
 git clone https://github.com/Kwentar/fuse.git
 cd fuse
 pwsh -File scripts/build-gui.ps1
-.\dist\windows-0.4\messenger.exe init
 .\dist\windows-0.4\fuse.exe
 ```
+
+Для нового профиля нажмите «Создать ID» в окне. При обновлении завершите прежний Fuse через **трей → Выход**, соберите и запустите новую версию с прежним профилем `%LOCALAPPDATA%\P2PMessenger`; `init` повторять не нужно. `fuse.exe` и `messenger.exe` должны быть из одной сборки. Приложение закрывается в трей; отдельное окно чата открывается через контекстное меню контакта.
+
+В Windows есть постоянная панель последних файлов, объединённая лента чата, копирование файла для вставки в Проводнике и настройка relay. Проверки на отдельных профилях: `pwsh -File scripts/test-windows-ui.ps1 -Integration`; сетевые Go-тесты: `pwsh -File scripts/test-node.ps1 -Timeout 5m`. Подробности и оставшаяся ручная приёмка — [Windows GUI](docs/gui-files.md).
 
 ### Android
 
@@ -79,11 +81,11 @@ pwsh -File scripts/build-android.ps1
 
 Публичный репозиторий **не содержит преднастроенных серверов**. Для новой сети нужны собственные bootstrap/relay-узлы.
 
-На macOS кнопка **Relay** позволяет:
+На macOS и Windows кнопка **Relay** позволяет:
 
 - добавить существующий `/ip4/IP/tcp/4001/p2p/PEER_ID` или DNS-эквивалент;
 - использовать его также как bootstrap;
-- открыть интерактивную установку нового Linux x86_64-узла по SSH;
+- на macOS открыть интерактивную установку нового Linux x86_64-узла по SSH; для Windows предусмотрена инструкция установки через терминал;
 - удалить сохранённый адрес и перезапустить подключение.
 
 Рядом с кнопкой «Файл» находится отправка выбранных relay текущему контакту. Передаются только публичные multiaddr — **никогда не SSH-пароли или приватные ключи**. Получатель подтверждает добавление сам.

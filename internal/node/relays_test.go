@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"fuse/internal/config"
 	"fuse/internal/securefs"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,8 +13,8 @@ import (
 )
 
 func TestRelayConfiguration(t *testing.T) {
-	dir := t.TempDir()
-	if e := os.Chmod(dir, 0700); e != nil {
+	dir := filepath.Join(t.TempDir(), "profile")
+	if e := securefs.EnsureDir(dir); e != nil {
 		t.Fatal(e)
 	}
 	key, _, e := crypto.GenerateEd25519Key(rand.Reader)
