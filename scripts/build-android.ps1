@@ -60,7 +60,7 @@ try {
         & "$JavaHome/bin/keytool.exe" -genkeypair -keystore $key -storepass android -keypass android -alias preview -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=fuse Preview'
         if($LASTEXITCODE){throw 'Preview signing key creation failed'}
     }
-    $apk=Join-Path $project "dist/android/fuse-0.5.0-preview-$suffix.apk"
+    $apk=Join-Path $project "dist/android/fuse-0.5.1-preview-$suffix.apk"
     & "$buildTools/apksigner.bat" sign --ks $key --ks-pass pass:android --key-pass pass:android --out $apk "$build/aligned.apk"
     if($LASTEXITCODE){throw 'APK signing failed'}
     & "$buildTools/apksigner.bat" verify --verbose $apk

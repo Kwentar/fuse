@@ -94,9 +94,9 @@ final class ConversationAdapter extends BaseAdapter {
             if(file)box.setOnClickListener(v->options());
         }
         void options(){if(record.has("file_id"))a.fileMenu(record);else a.removeMessage(record);}
-        void action(String label,Runnable run){
+        Button action(String label,Runnable run){
             Button b=a.button(label,false,run);b.setTextSize(12);
-            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,a.dp(42));p.rightMargin=a.dp(4);actions.addView(b,p);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,a.dp(42));p.rightMargin=a.dp(4);actions.addView(b,p);return b;
         }
     }
     public View getView(int i,View old,ViewGroup parent) {
@@ -137,8 +137,11 @@ final class ConversationAdapter extends BaseAdapter {
                 c.name.setText(body);c.name.setMovementMethod(LinkMovementMethod.getInstance());
                 c.name.setLinkTextColor(MainActivity.BLUE);
             } else {
-                c.name.setText(relays.size()==1?"Сервер для связи\n"+RelayScreen.endpoint(relays.get(0)):"Серверы для связи · "+relays.size());
-                c.action("Посмотреть",()->a.relays.receive(relays));
+                c.name.setText(a.relays.summary(relays));
+                if(!own){
+                    boolean added=a.relays.configured(relays), adding=a.relays.adding(relays);
+                    c.action(added?"Добавлено":adding?"Добавляем…":"Добавить relay",()->a.relays.receive(relays)).setEnabled(!added&&!adding);
+                }
             }
             c.meta.setText((own?"Вы · ":"")+date(r)+" · "+MainActivity.state(r.optString("status")));
             c.action("Скопировать",()->a.copy("Сообщение",value));

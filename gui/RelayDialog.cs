@@ -48,7 +48,7 @@ sealed class RelayNames {
     }
 }
 
-enum RelayView { Share, Import, Settings }
+enum RelayView { Share, Settings }
 
 sealed class RelayDialog : Form {
     readonly RelayView view;
@@ -60,7 +60,6 @@ sealed class RelayDialog : Form {
     readonly Func<string,Task<string>> probe;
     readonly Button primary,selectAll,refresh;
     readonly Label caption;
-    readonly CheckBox bootstrap;
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=30000};
     readonly Font titleFont=new Font("Segoe UI Semibold",18);
     public Action<RelayEndpoint> Details;
@@ -68,7 +67,6 @@ sealed class RelayDialog : Form {
     public Func<Task> Restart;
     bool checking;
     public string[] SelectedAddresses {get{return servers.Where(r=>choices.ContainsKey(r.Address)&&choices[r.Address].Checked).Select(r=>r.Address).ToArray();}}
-    public bool UseBootstrap {get{return bootstrap.Checked;}}
 
     internal static TableLayoutPanel Column() {
         var t=new TableLayoutPanel{ColumnCount=1,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Top,Margin=Padding.Empty};
@@ -95,11 +93,11 @@ sealed class RelayDialog : Form {
     }
     public RelayDialog(RelayView view,string contact,IEnumerable<RelayEndpoint> items,IEnumerable<string> known,Func<string,Task<string>> probe) {
         this.view=view;this.probe=probe;saved=new HashSet<string>(known);var initial=items.ToList();
-        string heading=view==RelayView.Share?"Поделиться серверами":view==RelayView.Import?"Серверы из чата":"Серверы relay";
+        string heading=view==RelayView.Share?"Поделиться серверами":"Серверы relay";
         Setup(this,heading,580,186+Math.Max(1,Math.Min(4,initial.Count))*66+(view==RelayView.Settings?30:0));
         var layout=Column();layout.AutoSize=false;layout.Dock=DockStyle.Fill;layout.Padding=new Padding(20,14,20,14);Controls.Add(layout);
         Append(layout,LabelFor(heading,titleFont,Theme.Ink));
-        caption=LabelFor(view==RelayView.Share?"Получатель · "+contact:view==RelayView.Import?"Выберите серверы для добавления":"Помогают связаться, когда прямое соединение недоступно.",Theme.Small,Theme.Muted);
+        caption=LabelFor(view==RelayView.Share?"Получатель · "+contact:"Помогают связаться, когда прямое соединение недоступно.",Theme.Small,Theme.Muted);
         caption.AutoEllipsis=true;caption.AutoSize=false;caption.Dock=DockStyle.Top;caption.Height=Theme.Small.Height+6;Append(layout,caption);
         var toolbar=Bar();toolbar.Margin=new Padding(0,9,0,7);Append(layout,toolbar);
         selectAll=ButtonFor("Выбрать все",ToggleAll);
@@ -112,8 +110,6 @@ sealed class RelayDialog : Form {
 
         var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Margin=Padding.Empty,TabStop=false};
         rows=Column();scroll.Controls.Add(rows);Append(layout,scroll,SizeType.Percent);
-        bootstrap=new CheckBox{Text="Использовать также для поиска контактов",AutoSize=true,Checked=true,Margin=new Padding(0,6,0,3)};
-        if(view==RelayView.Import)Append(layout,bootstrap);
         var footer=Bar();footer.FlowDirection=FlowDirection.RightToLeft;footer.Margin=new Padding(0,10,0,0);Append(layout,footer);
         primary=ButtonFor("",()=>{if(view!=RelayView.Settings)DialogResult=DialogResult.OK;else if(Restart!=null)RestartClick();},true);
         primary.Text=view==RelayView.Settings?"Перезапустить сеть":"Отправить";footer.Controls.Add(primary);
@@ -181,7 +177,7 @@ sealed class RelayDialog : Form {
     void UpdateSelection(){
         if(view==RelayView.Settings)return;
         int count=choices.Values.Count(c=>c.Checked);
-        primary.Enabled=count>0;primary.Text=(view==RelayView.Share?"Отправить":"Добавить")+(count>0?" ("+count+")":"");
+        primary.Enabled=count>0;primary.Text="Отправить"+(count>0?" ("+count+")":"");
         selectAll.Text=count>0&&count==choices.Count?"Снять выбор":"Выбрать все";
     }
     protected override void Dispose(bool disposing){if(disposing){timer.Dispose();titleFont.Dispose();}base.Dispose(disposing);}

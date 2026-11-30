@@ -11,6 +11,7 @@ import (
 )
 
 type Params struct {
+	Addresses   []string           `json:"addresses,omitempty"`
 	Name        string             `json:"name,omitempty"`
 	Path        string             `json:"path,omitempty"`
 	Address     string             `json:"address,omitempty"`
@@ -76,6 +77,11 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
+	case "relay-accept":
+		if err := n.acceptRelays(p.Addresses); err != nil {
+			return err
+		}
+		return emit(map[string]bool{"active": true})
 	case "relay-check":
 		state, err := n.checkRelay(ctx, p.Address)
 		if err != nil {

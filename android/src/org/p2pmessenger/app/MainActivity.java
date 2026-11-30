@@ -213,6 +213,9 @@ public final class MainActivity extends Activity {
             if(w==2)confirmCancel(rows);else changeFiles(rows,w==0?"pause":"resume");
         }).show();
     }
+    void refreshRelayCards(){
+        if(!closed && page.equals("chat") && !fileTab && messageAdapter!=null)messageAdapter.notifyDataSetChanged();
+    }
     void poll(){
         if(closed||polling||page.equals("register"))return;if(!NodeService.running){rates.setText(NodeService.notice);return;}polling=true;String selected=peer;boolean historyWanted=page.equals("chat")&&!fileTab;
         worker.execute(()->{try{
@@ -227,6 +230,7 @@ public final class MainActivity extends Activity {
             }
             runOnUiThread(()->{if(closed)return;boolean changed=!new JSONArray(contacts).toString().equals(new JSONArray(c).toString());contacts=c;if(changed)renderContacts();allFiles=f;renderFiles();recent.setVisibility(f.isEmpty()?View.GONE:View.VISIBLE);if(!f.isEmpty())recent.setText("Последний файл   "+f.get(0).optString("name")+"   ›");JSONObject tr=s.optJSONObject("transfers");long now=System.nanoTime();double elapsed=(now-lastRate)/1e9;if(tr!=null&&elapsed>0){long up=tr.optLong("uploaded"),down=tr.optLong("downloaded");rates.setText("↑ "+bytes(Math.max(0,up-lastUp)/elapsed)+"/с     ↓ "+bytes(Math.max(0,down-lastDown)/elapsed)+"/с");lastUp=up;lastDown=down;lastRate=now;}
                 if(page.equals("chat")){JSONObject routes=s.optJSONObject("routes"),r=routes==null?null:routes.optJSONObject(peer);subtitle.setTextColor(r!=null&&"connected".equals(r.optString("stage"))&&"lan".equals(r.optString("route"))?GREEN:MUTED);subtitle.setText(r==null?"Маршрут ещё не выбран":route(r.optString("route"),r.optString("stage")));}
+                if(relays.syncActive(s.optJSONObject("config")))refreshRelayCards();
                 if(historyWanted&&selected.equals(peer)&&page.equals("chat")&&!fileTab&&messageAdapter!=null){boolean bottom=firstHistory||messageList.getLastVisiblePosition()>=messageAdapter.getCount()-1;
                     if(messageAdapter.replace(timeline)&&!timeline.isEmpty()){if(bottom)messageList.setSelection(timeline.size()-1);firstHistory=false;}}
             });

@@ -318,7 +318,11 @@ struct ConversationView: View {
             HStack(spacing: 12) {
                 Button { model.chooseFile() } label: { Label("Файл", systemImage: "paperclip") }
                     .buttonStyle(.plain).disabled(!model.ready).help("Добавить файлы и папки в очередь")
-                Button { model.showRelayComposer = true } label: { Label("Relay", systemImage: "server.rack") }
+                Button {
+                    if model.relays.count == 1, let address = model.relays.first {
+                        Task { await model.send(RelayShare.message(address)) }
+                    } else { model.showRelayComposer = true }
+                } label: { Label("Relay", systemImage: "server.rack") }
                     .buttonStyle(.plain).disabled(!model.ready).help("Выбрать и отправить публичные relay этому контакту")
                 Spacer()
                 if model.draft.utf8.count > 60000 {
@@ -384,19 +388,16 @@ struct MessageBubble: View {
                 if !sharedRelays.isEmpty {
                     Label(sharedRelays.count == 1 ? "Публичный relay" : "Публичные relay · \(sharedRelays.count)", systemImage: "server.rack")
                         .font(.callout.weight(.semibold))
-                    ForEach(sharedRelays, id: \.self) { relay in
-                        Text(relay).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    ForEach(sharedRelays.prefix(3), id: \.self) { relay in
+                        Text(RelayShare.endpoint(relay)).font(.callout).foregroundStyle(.secondary)
                     }
+                    if sharedRelays.count > 3 { Text("Ещё серверов: \(sharedRelays.count - 3)").font(.caption) }
                     if !event.outgoing {
-                        let missing = sharedRelays.filter { !model.relays.contains($0) }
-                        if !missing.isEmpty {
-                            Button(missing.count == 1 ? "Добавить relay" : "Добавить все") {
-                                Task {
-                                    for relay in missing { _ = await model.addRelay(relay, bootstrap: true) }
-                                }
-                            }.disabled(model.busyRelays)
+                        if model.status?.config.includesInvitation(sharedRelays) == true {
+                            Label("Добавлено", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Label("Сохранены в настройках", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                            Button("Добавить relay") { Task { await model.acceptSharedRelays(sharedRelays) } }
+                                .disabled(model.busyRelays)
                         }
                     }
                 } else {

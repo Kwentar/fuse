@@ -9,6 +9,7 @@ using System.Windows.Forms;
 
 sealed partial class Messenger {
     RelayNames localRelayNames;
+    readonly HashSet<string> acceptingInvitations=new HashSet<string>();
     readonly Dictionary<string,string> relayStates=new Dictionary<string,string>();
     readonly Dictionary<string,DateTime> relayChecks=new Dictionary<string,DateTime>();
     readonly Dictionary<string,Task<string>> relayProbes=new Dictionary<string,Task<string>>();
@@ -29,6 +30,9 @@ sealed partial class Messenger {
         object raw;var config=status.TryGetValue("config",out raw)?raw as Dictionary<string,object>:null;
         var addresses=config!=null&&config.TryGetValue("relay_nodes",out raw)?raw as IEnumerable:null;
         var saved=new HashSet<string>(addresses==null?Enumerable.Empty<string>():addresses.Cast<string>());
+        var bootstrap=config!=null&&config.TryGetValue("bootstrap_nodes",out raw)?raw as IEnumerable:null;
+        var configured=new HashSet<string>(bootstrap==null?Enumerable.Empty<string>():bootstrap.Cast<string>());
+        configured.IntersectWith(saved);
         foreach(var addr in cards.SelectMany(c=>c.RelayAddresses.Take(3)).Distinct().Where(saved.Contains)){
             DateTime last;if(owner.relayChecks.TryGetValue(addr,out last)&&DateTime.UtcNow-last<TimeSpan.FromSeconds(30))continue;
             if(owner.relayProbes.Count<4&&!owner.relayProbes.ContainsKey(addr))CheckVisibleRelay(addr);
@@ -36,21 +40,31 @@ sealed partial class Messenger {
         timeline.UpdateRelayCards(addr=>{
             string state;if(!owner.relayStates.TryGetValue(addr,out state))state=saved.Contains(addr)?"checking":"unsaved";
             return Names.Describe(addr).Title+"  ·  "+RelayDialog.HealthText(state);
-        });
+        },configured.Contains);
     }
     async void CheckVisibleRelay(string address){try{await ProbeRelay(address);}catch(Exception){/* ReadHealth recorded the unknown state. */}}
-    async Task ImportRelays(string[] addresses){if(addresses.Length>0)await OpenRelays(RelayView.Import,addresses);}
-    async Task ManageRelays(){await OpenRelays(RelayView.Settings,null);}
-    async Task ShareRelays(){if(NeedContact())await OpenRelays(RelayView.Share,null);}
+    async Task ImportRelays(string[] addresses){
+        string invitation=String.Join("\n",addresses);
+        if(addresses.Length==0||!owner.acceptingInvitations.Add(invitation))return;
+        try{
+            var result=(await core.Call(Data.Serializer().Serialize(addresses),"relay-accept","--stdin")).Checked().Single();
+            if(!Convert.ToBoolean(result["active"]))await owner.StartNode();
+            Notify(addresses.Length==1?"Relay добавлен":"Все relay добавлены");
+            await Poll();
+        }finally{owner.acceptingInvitations.Remove(invitation);}
+    }
+    async Task ManageRelays(){await OpenRelays(RelayView.Settings);}
+    async Task ShareRelays(){if(NeedContact())await OpenRelays(RelayView.Share);}
 
-    async Task OpenRelays(RelayView view,string[] received){
+    async Task OpenRelays(RelayView view){
         if(!initialized&&view!=RelayView.Settings)throw new IOException("Сначала подключите профиль.");
         string recipient=peer,contact=contacts.SelectedItem==null?"":contacts.SelectedItem.ToString();
         var known=await SavedRelays();
         if(view==RelayView.Share&&(recipient!=peer||known.Length==0)){
             if(known.Length==0)Notify("Добавьте сервер в настройках relay.");return;
         }
-        using(var dialog=new RelayDialog(view,contact,(received??known).Select(Names.Describe),known,ProbeRelay)){
+        if(view==RelayView.Share&&known.Length==1){await SendText(RelayShare.Format(known));return;}
+        using(var dialog=new RelayDialog(view,contact,known.Select(Names.Describe),known,ProbeRelay)){
             dialog.Icon=Icon;
             dialog.Details=async relay=>{
                 try{
@@ -66,10 +80,7 @@ sealed partial class Messenger {
             if(result!=DialogResult.OK)return;
             var selected=dialog.SelectedAddresses;
             if(view==RelayView.Share&&selected.Length>0&&peer==recipient)await SendText(RelayShare.Format(selected));
-            if(view==RelayView.Import){
-                foreach(string address in selected)await Call(dialog.UseBootstrap?new[]{"relay-add",address,"--bootstrap"}:new[]{"relay-add",address});
-                Notify("Серверы сохранены. Перезапустите сеть в настройках relay.");
-            }
+
         }
     }
     async Task ReloadRelays(RelayDialog dialog){

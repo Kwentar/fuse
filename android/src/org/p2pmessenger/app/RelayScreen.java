@@ -14,6 +14,8 @@ final class RelayScreen {
     private final Engine engine;
     private final SharedPreferences labels;
     private final Map<String,String> health=new HashMap<>();
+    private Set<String> active = new HashSet<>();
+    private final Set<List<String>> pending = new HashSet<>();
     final RelayInstaller installer;
     RelayScreen(MainActivity a,Engine engine){
         this.a=a;this.engine=engine;labels=a.getSharedPreferences("relay_labels",0);installer=new RelayInstaller(a,this);
@@ -23,7 +25,8 @@ final class RelayScreen {
         LinkedHashSet<String> addresses=new LinkedHashSet<>();
         if(lines.length>0 && HEADER.equals(lines[0].trim())) for(int i=1;i<lines.length;i++){
             String s=lines[i].trim();
-            if(!s.startsWith("/")||!s.contains("/p2p/")||s.matches("(?s).*\\s.*"))break;
+            if(!s.startsWith("/"))break;
+            if(!s.contains("/p2p/")||s.matches("(?s).*\\s.*"))return Collections.emptyList();
             addresses.add(s);
         }
         return new ArrayList<>(addresses);
@@ -35,6 +38,12 @@ final class RelayScreen {
         for(int i=3;i+1<p.length;i++)if(p[i].equals("tcp")||p[i].equals("udp"))
             return (host.contains(":")?"["+host+"]":host)+":"+p[i+1];
         return host;
+    }
+    String summary(List<String> addresses){
+        StringBuilder title=new StringBuilder(addresses.size()==1?"Сервер для связи":"Серверы для связи · "+addresses.size());
+        for(int i=0;i<Math.min(3,addresses.size());i++)title.append('\n').append(label(addresses.get(i)));
+        if(addresses.size()>3)title.append("\nЕщё серверов: ").append(addresses.size()-3);
+        return title.toString();
     }
     private String label(String addr){return labels.getString(addr,endpoint(addr));}
     private static String state(String key){
@@ -120,21 +129,50 @@ final class RelayScreen {
     void share(String peer){
         a.background(()->{List<String> list=addresses();a.runOnUiThread(()->{
             if(list.isEmpty()){a.error("Сначала добавьте сервер в разделе Relay");return;}
-            select(list,true,chosen->a.background(()->{engine.callInput(HEADER+"\n"+android.text.TextUtils.join("\n",chosen)+"\n"+FOOTER,"send",peer,"--stdin");a.runOnUiThread(()->{a.toast("Отправлено");a.poll();});}));
+            if(list.size()==1)send(peer,list);else select(list,chosen->send(peer,chosen));
         });});
     }
-    void receive(List<String> addresses){select(addresses,false,chosen->{
-        CheckBox bootstrap=new CheckBox(a);bootstrap.setText("Также использовать для поиска устройств");bootstrap.setChecked(true);
-        new AlertDialog.Builder(a).setTitle("Добавить серверы: "+chosen.size()).setView(bootstrap).setNegativeButton("Назад",null)
-            .setPositiveButton("Добавить",(d,w)->add(chosen,bootstrap.isChecked())).show();
-    });}
+    private void send(String peer,List<String> addresses){
+        a.background(()->{
+            engine.callInput(HEADER+"\n"+android.text.TextUtils.join("\n",addresses)+"\n"+FOOTER,"send",peer,"--stdin");
+            a.runOnUiThread(a::poll);
+        });
+    }
+    private static Set<String> addresses(JSONArray values){
+        Set<String> addresses=new HashSet<>();
+        if(values!=null)for(int i=0;i<values.length();i++)addresses.add(values.optString(i));
+        return addresses;
+    }
+    boolean syncActive(JSONObject config){
+        if(config==null)return false;
+        Set<String> next=addresses(config.optJSONArray("relay_nodes"));
+        next.retainAll(addresses(config.optJSONArray("bootstrap_nodes")));
+        if(next.equals(active))return false;
+        active=next;
+        return true;
+    }
+    boolean configured(List<String> addresses){return active.containsAll(addresses);}
+    boolean adding(List<String> addresses){return pending.contains(addresses);}
+    void receive(List<String> addresses){
+        if(configured(addresses)||!pending.add(addresses))return;
+        a.refreshRelayCards();
+        a.background(()->{
+            try{
+                JSONObject result=engine.callInput(new JSONArray(addresses).toString(),"relay-accept","--stdin").get(0);
+                if(!result.getBoolean("active"))NodeService.start(a);
+                a.runOnUiThread(()->{active.addAll(addresses);a.refreshRelayCards();a.poll();});
+            }finally{
+                a.runOnUiThread(()->{pending.remove(addresses);a.refreshRelayCards();});
+            }
+        });
+    }
     interface Choice{void accept(List<String> selected);}
-    private void select(List<String> addresses,boolean share,Choice choice){
+    private void select(List<String> addresses,Choice choice){
         String[] names=new String[addresses.size()];boolean[] checks=new boolean[addresses.size()];
-        for(int i=0;i<names.length;i++){names[i]=label(addresses.get(i));checks[i]=share;}
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(share?"Отправить relay в чат":"Добавить серверы из чата")
+        for(int i=0;i<names.length;i++){names[i]=label(addresses.get(i));checks[i]=true;}
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Отправить relay в чат")
             .setMultiChoiceItems(names,checks,(d,i,checked)->checks[i]=checked)
-            .setNegativeButton("Закрыть",null).setNeutralButton("Адреса",null).setPositiveButton(share?"Отправить":"Добавить",null).create();
+            .setNegativeButton("Закрыть",null).setNeutralButton("Адреса",null).setPositiveButton("Отправить",null).create();
         dialog.show();dialog.getButton(-3).setOnClickListener(v->new AlertDialog.Builder(a).setTitle("Адрес сервера")
             .setItems(names,(d,i)->details(addresses.get(i),false)).setNegativeButton("Назад",null).show());
         dialog.getButton(-1).setOnClickListener(v->{List<String> selected=new ArrayList<>();

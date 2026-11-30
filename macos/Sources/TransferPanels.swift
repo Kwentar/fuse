@@ -182,7 +182,7 @@ struct RelayComposerView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: selected.contains(relay) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(selected.contains(relay) ? .orange : .secondary)
-                                Text(relay).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                                Text(RelayShare.endpoint(relay)).font(.callout)
                                     .fixedSize(horizontal: false, vertical: true)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
@@ -191,17 +191,17 @@ struct RelayComposerView: View {
             }
             HStack {
                 Spacer()
-                Button("Отправить все") {
+                Button("Отправить") {
                     let addresses = model.relays.filter { selected.contains($0) }
                     Task {
                         await model.send(RelayShare.message(addresses))
-                        model.notice = "Выбранные relay отправлены"
                         dismiss()
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(selected.isEmpty || model.selectedID == nil || !model.ready)
             }
         }.padding(24).frame(width: 600, height: 460)
+            .onAppear { selected = Set(model.relays) }
     }
     private func toggle(_ relay: String) {
         if selected.contains(relay) { selected.remove(relay) } else { selected.insert(relay) }

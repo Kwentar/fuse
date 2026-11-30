@@ -56,8 +56,17 @@ struct TransferCounters: Decodable, Equatable {
 struct NodeConfig: Decodable, Equatable {
     let smartRouting: Bool
     let allowPrivate: Bool
-    enum CodingKeys: String, CodingKey { case smartRouting = "smart_routing", allowPrivate = "allow_private_addresses" }
+    let relayNodes: [String]?
+    let bootstrapNodes: [String]?
+    enum CodingKeys: String, CodingKey {
+        case smartRouting = "smart_routing", allowPrivate = "allow_private_addresses"
+        case relayNodes = "relay_nodes", bootstrapNodes = "bootstrap_nodes"
+    }
+    func includesInvitation(_ addresses: [String]) -> Bool {
+        Set(addresses).isSubset(of: Set(relayNodes ?? []).intersection(bootstrapNodes ?? []))
+    }
 }
+struct RelayAcceptance: Decodable { let active: Bool }
 struct RelayEntry: Decodable { let address: String }
 struct RelayMutation: Decodable {
     let address: String
@@ -74,7 +83,20 @@ enum RelayShare {
     static func addresses(from text: String) -> [String] {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard lines.first == marker else { return [] }
-        return lines.dropFirst().prefix(while: { $0.hasPrefix("/") && $0.contains("/p2p/") && !$0.contains(" ") })
+        var seen = Set<String>()
+        var addresses = [String]()
+        for line in lines.dropFirst() {
+            guard line.hasPrefix("/") else { break }
+            guard line.contains("/p2p/"), !line.contains(where: { $0.isWhitespace }) else { return [] }
+            if seen.insert(line).inserted { addresses.append(line) }
+        }
+        return addresses
+    }
+    static func endpoint(_ address: String) -> String {
+        let parts = address.split(separator: "/")
+        guard parts.count >= 4 else { return "Сервер relay" }
+        let host = parts[1].contains(":") ? "[\(parts[1])]" : String(parts[1])
+        return "\(host):\(parts[3])"
     }
     static func address(from text: String) -> String? { addresses(from: text).first }
 }

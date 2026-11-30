@@ -31,6 +31,12 @@ func EffectiveLimits(server bool) rcmgr.ConcreteLimitConfig {
 	}}.Build(defaults.AutoScale())
 
 }
+func LiveAutoRelay(source autorelay.PeerSource) libp2p.Option {
+	return libp2p.EnableAutoRelayWithPeerSource(source,
+		autorelay.WithMinCandidates(1), autorelay.WithNumRelays(2),
+		autorelay.WithBootDelay(0), autorelay.WithBackoff(15*time.Second), autorelay.WithMinInterval(5*time.Second))
+}
+
 func NewHost(key crypto.PrivKey, listen []string, relays []peer.AddrInfo, server, privateAddresses bool, extra ...libp2p.Option) (host.Host, error) {
 	return NewHostWithPolicy(key, listen, relays, server, AddressGate{AllowPrivate: privateAddresses}, extra...)
 }

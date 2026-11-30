@@ -212,6 +212,7 @@ sealed class FileCard : Panel {
 }
 
 sealed class MessageCard : Panel {
+    Button acceptRelay;
     public string ID, MessageText, State;
     public readonly string[] RelayAddresses;
     public bool CanReuse {get{return Controls[0]==body&&actions.Controls.Count==1;}}
@@ -255,7 +256,10 @@ sealed class MessageCard : Panel {
         copy.Font=Theme.Glyph;copy.AccessibleName="Скопировать сообщение";copy.BackColor=fill;
         copy.Padding=Padding.Empty;copy.Margin=Padding.Empty;copy.MinimumSize=new Size(27,24);tips.SetToolTip(copy,"Скопировать");
         actions.Dock=DockStyle.None;actions.AutoSize=true;actions.BackColor=fill;actions.Controls.Add(copy);
-        if(RelayAddresses.Length>0)actions.Controls.Add(Theme.Button("Посмотреть серверы",()=>action("relay",MessageText,ID)));
+        if(RelayAddresses.Length>0&&!row.Outgoing){
+            acceptRelay=Theme.Button("Добавить relay",()=>action("relay",MessageText,ID));
+            actions.Controls.Add(acceptRelay);
+        }
         if(row.Outgoing&&State!="delivered")actions.Controls.Add(Theme.Button("Повторить",()=>action("retry",MessageText,ID)));
         menu.Items.Add("Скопировать",null,(s,e)=>action("copy",MessageText,ID));
         menu.Items.Add("Удалить на этом устройстве…",null,(s,e)=>action("delete",MessageText,ID));
@@ -287,9 +291,12 @@ sealed class MessageCard : Panel {
         int footer=meta.GetPreferredSize(Size.Empty).Width+actions.PreferredSize.Width+38;
         return Math.Min(max,Math.Max(textWidth,footer));
     }
-    public bool DescribeRelays(Func<string,string> describe) {
+    public bool DescribeRelays(Func<string,string> describe,Func<string,bool> configured) {
         if(RelayAddresses.Length==0)return false;
-        string summary=RelayShare.Summary(MessageText,RelayAddresses,describe);if(body.Text==summary)return false;
+        bool added=RelayAddresses.All(configured);
+        bool changed=acceptRelay!=null&&acceptRelay.Enabled==added;
+        if(changed){acceptRelay.Enabled=!added;acceptRelay.Text=added?"Добавлено":"Добавить relay";}
+        string summary=RelayShare.Summary(MessageText,RelayAddresses,describe);if(body.Text==summary&&!changed)return false;
         body.Text=summary;if(Controls[0] is RichTextBox)Controls[0].Text=summary;Fit();return true;
     }
     void Fit() {

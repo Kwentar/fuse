@@ -98,11 +98,6 @@ static class WindowsTests {
                 using(var shot=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(shot,new Rectangle(Point.Empty,shot.Size));shot.Save(Path.Combine(root,"relay-"+percent+".png"));}
             }
         }
-        int probes=0;
-        using(var dialog=new RelayDialog(RelayView.Import,"",all,new[]{first.Address},a=>{probes++;return Task.FromResult("available");})){
-            dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-30000,-30000);dialog.Show();Application.DoEvents();
-            Check(probes==1&&Children(dialog).Any(c=>c.Text=="Не добавлен"),"received unknown address is not contacted");
-        }
         var many=Enumerable.Range(0,15).Select(i=>new RelayEndpoint("/dns4/relay"+i+".example/tcp/4001/p2p/TEST"+i)).ToArray();
         using(var dialog=new RelayDialog(RelayView.Settings,"",many,many.Select(x=>x.Address),a=>Task.FromResult("available"))){
             dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-30000,-30000);dialog.Show();dialog.Size=dialog.MinimumSize;Application.DoEvents();
@@ -111,8 +106,20 @@ static class WindowsTests {
             var restart=Children(dialog).OfType<Button>().Single(b=>b.Text=="Перезапустить сеть");
             Check(dialog.PointToClient(restart.PointToScreen(Point.Empty)).Y+restart.Height<=dialog.ClientSize.Height,"settings actions stay visible");
         }
-        string original=RelayShare.Format(saved);var row=MessageRow(1,original);
-        using(var card=new MessageCard(row,(verb,body,id)=>{})){
+        string original=RelayShare.Format(saved);var row=MessageRow(0,original);
+        using(var outgoing=new MessageCard(MessageRow(1,original),(verb,body,id)=>{})){
+            Check(!Children(outgoing).Any(c=>c.Text=="Добавить relay"),"sender sees no accept action");
+        }
+        string accepted=null;
+        using(var card=new MessageCard(row,(verb,body,id)=>{if(verb=="relay")accepted=body;})){
+            var accept=Children(card).OfType<Button>().Single(b=>b.Text=="Добавить relay");
+            Check(accepted==null,"opening a relay card does not import it");
+            accept.PerformClick();
+            Check(accepted==original,"one click passes all invitation addresses");
+            card.DescribeRelays(addr=>addr,addr=>true);
+            Check(accept.Text=="Добавлено"&&!accept.Enabled,"already applied card disabled");
+            card.DescribeRelays(addr=>names.Describe(addr).Title,addr=>false);
+            Check(accept.Enabled,"removed relay can be imported again");
             Check(card.MessageText==original&&!Children(card).Any(c=>c.Text.Contains("/p2p/")),"chat displays a summary and preserves complete payload");
         }
     }
@@ -282,6 +289,11 @@ static class WindowsTests {
         string queuedID;
         using(var window=new Messenger(profile,peer,null,false)){
             window.ShowInTaskbar=false;window.StartPosition=FormStartPosition.Manual;window.Location=new Point(-30000,-30000);window.Show();SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());Pump((Task)Invoke(window,"StartNode"));Check((bool)Field(window,"initialized"),"GUI attaches to isolated IPC core");
+            string invited=address.Replace("/ip4/127.0.0.1/","/dns4/localhost/");
+            Check(invited!=address,"fixture uses loopback");
+            Pump((Task)Invoke(window,"ImportRelays",(object)new[]{address,invited}));
+            Pump((Task)Invoke(window,"ImportRelays",(object)new[]{address,invited}));
+            Check(Await(client.Call(null,"relays")).Checked().Count(x=>Data.Text(x,"address")==invited)==1,"GUI accepts a bundle in the running node and repeated acceptance is safe");
             Pump((Task)Invoke(window,"QueueFiles",(object)new[]{source}));var queue=(WindowsQueue)Field(window,"queueStore");queuedID=queue.Items.Last().ID;
             deadline=DateTime.UtcNow.AddSeconds(30);
             do{Pump((Task)Invoke(window,"Poll"));Application.DoEvents();if(queue.Items.Last().Submitted&&((List<Transfer>)Field(window,"files")).Any(x=>x.ID==queuedID&&x.Finished))break;Thread.Sleep(50);}while(DateTime.UtcNow<deadline);

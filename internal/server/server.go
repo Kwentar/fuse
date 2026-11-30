@@ -13,6 +13,7 @@ import (
 	libp2p "github.com/libp2p/go-libp2p"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -67,7 +68,7 @@ func Open(parent context.Context, c config.Server) (result *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.DHT, err = discovery.NewDHT(ctx, s.Host, true, discovery.Validator{AllowPrivate: c.AllowPrivate, Conflict: func() { log.Print("CONTACT_SEQ_CONFLICT") }}, bootstrap); err != nil {
+	if s.DHT, err = discovery.NewDHT(ctx, s.Host, true, discovery.Validator{AllowPrivate: c.AllowPrivate, Conflict: func() { log.Print("CONTACT_SEQ_CONFLICT") }}, func() []peer.AddrInfo { return bootstrap }); err != nil {
 		return nil, err
 	}
 	r := c.Relay

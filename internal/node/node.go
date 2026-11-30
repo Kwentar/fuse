@@ -77,6 +77,9 @@ type Node struct {
 	fileQueueWake  chan struct{}
 	contactMu      sync.Mutex
 	relayMu        sync.Mutex
+	liveRelays     []string
+	liveBootstrap  []string
+	infraChanged   chan struct{}
 	Host           host.Host
 	DHT            *dht.IpfsDHT
 	Journal        *storage.Journal
@@ -111,6 +114,8 @@ func Open(ctx context.Context, dir string, c config.Client, onStored ...func(pee
 		return nil, err
 	}
 	n = &Node{Config: c, lock: lock, validator: discovery.Validator{AllowPrivate: c.AllowPrivate}, sendGate: make(chan struct{}, 1), budgets: map[peer.ID]*senderBudget{}}
+	n.liveRelays, n.liveBootstrap = c.Relays, c.Bootstrap
+	n.infraChanged = make(chan struct{}, 1)
 	n.ctx, n.cancel = context.WithCancel(ctx)
 	n.dir = dir
 	n.fileGate = make(chan struct{}, 8)
@@ -147,20 +152,15 @@ func Open(ctx context.Context, dir string, c config.Client, onStored ...func(pee
 	if n.log, err = logging.Open(dir); err != nil {
 		return nil, err
 	}
-	bootstrapStrings := append(append([]string{}, c.Bootstrap...), n.Cache.Infrastructure()...)
-	bootstrap, err := config.Peers(bootstrapStrings)
-	if err != nil {
+	remembered := n.Cache.Infrastructure()
+	if _, err = config.Peers(remembered); err != nil {
 		return nil, err
 	}
-	relays, err := config.Peers(c.Relays)
-	if err != nil {
-		return nil, err
-	}
-	if len(bootstrap) == 0 || len(relays) == 0 {
+	if !c.SmartRouting && (len(c.Bootstrap)+len(remembered) == 0 || len(c.Relays) == 0) {
 		return nil, errors.New("NODE_NOT_READY: configure bootstrap_nodes and relay_nodes in " + filepath.Join(dir, "config.json"))
 	}
 	listen := c.Direct
-	var opts []libp2p.Option
+	opts := []libp2p.Option{netstack.LiveAutoRelay(n.relayCandidates)}
 	gate := netstack.AddressGate{AllowPrivate: c.AllowPrivate}
 	if c.SmartRouting {
 		if len(listen) == 0 {
@@ -169,10 +169,10 @@ func Open(ctx context.Context, dir string, c config.Client, onStored ...func(pee
 		opts = append(opts, libp2p.EnableHolePunching())
 		gate.AllowLAN = n.allowLAN
 	}
-	if n.Host, err = netstack.NewHostWithPolicy(n.key, listen, relays, false, gate, opts...); err != nil {
+	if n.Host, err = netstack.NewHostWithPolicy(n.key, listen, nil, false, gate, opts...); err != nil {
 		return nil, err
 	}
-	if n.DHT, err = discovery.NewDHT(n.ctx, n.Host, false, n.validator, bootstrap); err != nil {
+	if n.DHT, err = discovery.NewDHT(n.ctx, n.Host, false, n.validator, n.bootstrapPeers); err != nil {
 		return nil, err
 	}
 	n.status = Status{PeerID: n.Host.ID().String(), State: "starting", Bootstrap: "connecting", DHT: "starting", Publication: "not_attempted", MaxConnections: 128, MaxStreams: 256, Config: c, ContactAddresses: []string{}}
@@ -201,7 +201,7 @@ func Open(ctx context.Context, dir string, c config.Client, onStored ...func(pee
 	n.wg.Add(4)
 	go func() { defer n.wg.Done(); n.downloadLoop() }()
 	go func() { defer n.wg.Done(); n.fileQueueLoop() }()
-	go func() { defer n.wg.Done(); n.maintain(bootstrap) }()
+	go func() { defer n.wg.Done(); n.maintain() }()
 	go func() { defer n.wg.Done(); defer sub.Close(); n.publishLoop(sub) }()
 	return n, nil
 }
@@ -242,6 +242,7 @@ func (n *Node) Status() Status {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s := n.status
+	s.Config.Relays, s.Config.Bootstrap = n.activeInfrastructure()
 	if n.Config.SmartRouting && runtime.GOOS == "android" {
 		s.LANAddresses = n.localOffer().Addresses
 	}
@@ -259,7 +260,7 @@ func (n *Node) Status() Status {
 	s.ContactAddresses = append([]string{}, s.ContactAddresses...)
 	return s
 }
-func (n *Node) maintain(bootstrap []peer.AddrInfo) {
+func (n *Node) maintain() {
 	backoff := time.Second
 	started := time.Now()
 	for {
@@ -268,6 +269,7 @@ func (n *Node) maintain(bootstrap []peer.AddrInfo) {
 		}
 		ctx, cancel := context.WithTimeout(n.ctx, 10*time.Second)
 		var wg sync.WaitGroup
+		bootstrap := n.bootstrapPeers()
 		connected := make(chan peer.AddrInfo, len(bootstrap))
 		for _, p := range bootstrap {
 			wg.Add(1)
@@ -318,6 +320,8 @@ func (n *Node) maintain(bootstrap []peer.AddrInfo) {
 		select {
 		case <-n.ctx.Done():
 			return
+		case <-n.infraChanged:
+			backoff = time.Second
 		case <-time.After(wait):
 		}
 	}
@@ -475,13 +479,14 @@ func (n *Node) Find(ctx context.Context, id peer.ID, force bool) (Found, error) 
 func (n *Node) Peers() []map[string]any {
 	out := []map[string]any{}
 	roles := map[peer.ID]string{}
-	for _, s := range n.Config.Bootstrap {
+	relays, bootstrap := n.activeInfrastructure()
+	for _, s := range bootstrap {
 		p, _ := config.Peers([]string{s})
 		if len(p) > 0 {
 			roles[p[0].ID] = "bootstrap"
 		}
 	}
-	for _, s := range n.Config.Relays {
+	for _, s := range relays {
 		p, _ := config.Peers([]string{s})
 		if len(p) > 0 {
 			roles[p[0].ID] = "relay"

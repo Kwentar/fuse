@@ -2,20 +2,23 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fuse/internal/config"
-	"fuse/internal/securefs"
-	"github.com/libp2p/go-libp2p/core/network"
-	relayproto "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/proto"
-	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
-	ma "github.com/multiformats/go-multiaddr"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"fuse/internal/config"
+	"fuse/internal/securefs"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+	relayproto "github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/proto"
+	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
-// Relays returns the persisted client relay list. The running libp2p host is
-// intentionally not mutated: new reservations are made after a clean restart.
+// Relays returns the persisted client relay list.
 func (n *Node) Relays() ([]string, error) {
 	c, e := config.LoadClient(filepath.Join(n.dir, "config.json"))
 	if e != nil {
@@ -92,6 +95,90 @@ func UpdateRelayConfig(dir, address string, remove bool, bootstrap bool) ([]stri
 		return nil, e
 	}
 	return append([]string{}, c.Relays...), nil
+}
+
+// Readers keep immutable snapshots. Manual settings are applied on restart;
+// accepting a chat invitation activates only the addresses in that message.
+func (n *Node) activeInfrastructure() (relays, bootstrap []string) {
+	n.relayMu.Lock()
+	defer n.relayMu.Unlock()
+	return n.liveRelays, n.liveBootstrap
+}
+
+func (n *Node) bootstrapPeers() []peer.AddrInfo {
+	_, saved := n.activeInfrastructure()
+	peers, _ := config.Peers(appendAddresses(saved, n.Cache.Infrastructure()))
+	return peers
+}
+
+func (n *Node) relayCandidates(_ context.Context, limit int) <-chan peer.AddrInfo {
+	saved, _ := n.activeInfrastructure()
+	peers, _ := config.Peers(saved)
+	if len(peers) > limit {
+		rand.Shuffle(len(peers), func(i, j int) { peers[i], peers[j] = peers[j], peers[i] })
+		peers = peers[:limit]
+	}
+	out := make(chan peer.AddrInfo, len(peers))
+	for _, p := range peers {
+		out <- p
+	}
+	close(out)
+	return out
+}
+
+func appendAddresses(existing, incoming []string) []string {
+	result := slices.Clone(existing)
+	for _, address := range incoming {
+		if !slices.Contains(result, address) {
+			result = append(result, address)
+		}
+	}
+	return result
+}
+
+// Save the complete invitation in one profile transaction before using it.
+func AcceptRelayConfig(dir string, addresses []string) error {
+	if len(addresses) == 0 {
+		return errors.New("EMPTY_RELAY_INVITATION")
+	}
+	if _, err := config.Peers(addresses); err != nil {
+		return errors.New("INVALID_RELAY")
+	}
+	path := filepath.Join(dir, "config.json")
+	c, err := config.LoadClient(path)
+	if err != nil {
+		return err
+	}
+	relays, bootstrap := appendAddresses(c.Relays, addresses), appendAddresses(c.Bootstrap, addresses)
+	if len(relays) == len(c.Relays) && len(bootstrap) == len(c.Bootstrap) {
+		return nil
+	}
+	c.Relays, c.Bootstrap = relays, bootstrap
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if len(b)+1 > 64<<10 {
+		return errors.New("Список серверов не помещается в профиль")
+	}
+	return securefs.AtomicWrite(path, append(b, '\n'))
+}
+
+func (n *Node) acceptRelays(addresses []string) error {
+	n.relayMu.Lock()
+	defer n.relayMu.Unlock()
+	if err := AcceptRelayConfig(n.dir, addresses); err != nil {
+		return err
+	}
+	relays, bootstrap := appendAddresses(n.liveRelays, addresses), appendAddresses(n.liveBootstrap, addresses)
+	if len(relays) != len(n.liveRelays) || len(bootstrap) != len(n.liveBootstrap) {
+		n.liveRelays, n.liveBootstrap = relays, bootstrap
+		select {
+		case n.infraChanged <- struct{}{}:
+		default:
+		}
+	}
+	return nil
 }
 
 func updateAddressList(rows []string, address string, remove bool) []string {

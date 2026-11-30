@@ -57,9 +57,9 @@ sealed class ConversationView : Panel {
     int End { get { return Math.Max(0,total-ClientSize.Height); } }
     public bool AtBottom { get { return Offset >= End-4; } }
     public IEnumerable<Control> VisibleCards { get {return live.Values;} }
-    public void UpdateRelayCards(Func<string,string> describe) {
+    public void UpdateRelayCards(Func<string,string> describe,Func<string,bool> configured) {
         bool changed=false;
-        foreach(var card in live.Values.OfType<MessageCard>())if(card.DescribeRelays(describe))changed=true;
+        foreach(var card in live.Values.OfType<MessageCard>())if(card.DescribeRelays(describe,configured))changed=true;
         if(changed){first=-1;Realize();}
     }
 

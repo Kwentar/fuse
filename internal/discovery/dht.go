@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-func NewDHT(ctx context.Context, h host.Host, server bool, v Validator, bootstrap []peer.AddrInfo) (*dht.IpfsDHT, error) {
+func NewDHT(ctx context.Context, h host.Host, server bool, v Validator, bootstrap func() []peer.AddrInfo) (*dht.IpfsDHT, error) {
 	mode := dht.ModeClient
 	if server {
 		mode = dht.ModeServer
 	}
-	return dht.New(ctx, h, dht.ProtocolPrefix("/p2pm"), dht.Mode(mode), dht.Validator(record.NamespacedValidator{"p2pm": v}), dht.MaxRecordAge(36*time.Hour), dht.BootstrapPeers(bootstrap...), dht.RoutingTableRefreshQueryTimeout(6*time.Second))
+	return dht.New(ctx, h, dht.ProtocolPrefix("/p2pm"), dht.Mode(mode), dht.Validator(record.NamespacedValidator{"p2pm": v}), dht.MaxRecordAge(36*time.Hour), dht.BootstrapPeersFunc(bootstrap), dht.RoutingTableRefreshQueryTimeout(6*time.Second))
 }

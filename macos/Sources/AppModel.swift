@@ -252,6 +252,22 @@ final class AppModel: ObservableObject {
             relays = []
         }
     }
+    func acceptSharedRelays(_ addresses: [String]) async {
+        guard !busyRelays else { return }
+        busyRelays = true
+        defer { busyRelays = false }
+        do {
+            let payload = String(decoding: try JSONEncoder().encode(addresses), as: UTF8.self)
+            guard let result = try await core.call(["relay-accept", "--stdin"], input: payload).checked().decode(RelayAcceptance.self).first
+            else { throw CoreFailure(message: "Ядро не подтвердило добавление relay.") }
+            if result.active {
+                status = try await core.call(["status"]).checked().decode(NodeStatus.self).first
+                await loadRelays()
+            } else {
+                try await connect()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
     func addRelay(_ address: String, bootstrap: Bool) async -> Bool {
         guard !busyRelays else { return false }
         busyRelays = true

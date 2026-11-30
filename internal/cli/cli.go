@@ -201,6 +201,20 @@ func run(args []string) (int, error) {
 		if len(pos) != 1 {
 			return 2, errors.New("USAGE: relays")
 		}
+	case "relay-accept":
+		if len(pos) != 1 || !stdin {
+			return 2, errors.New("USAGE: relay-accept --stdin")
+		}
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, 128<<10+1))
+		if err != nil {
+			return 2, err
+		}
+		if len(b) > 128<<10 {
+			return 2, errors.New("RELAY_INVITATION_TOO_LARGE")
+		}
+		if err = wire.Decode(b, &p.Addresses); err != nil {
+			return 2, err
+		}
 	case "relay-check":
 		if len(pos) != 2 {
 			return 2, errors.New("USAGE: relay-check MULTIADDR")
@@ -379,7 +393,7 @@ func run(args []string) (int, error) {
 		return nil
 	}
 	e = ipc.Call(ctx, dir, command, p, emit)
-	relayConfig := command == "relays" || command == "relay-add" || command == "relay-remove"
+	relayConfig := command == "relay-accept" || command == "relays" || command == "relay-add" || command == "relay-remove"
 	if e != nil && e.Error() == "NODE_NOT_RUNNING" && (command == "id" || command == "history" || relayConfig) {
 		if e = securefs.CheckFiles(dir, "identity.key", "state.json", "config.json", "peer-cache.json", "messages.jsonl"); e != nil {
 			return 6, e
@@ -389,6 +403,12 @@ func run(args []string) (int, error) {
 			return 6, e
 		}
 		defer lock.Close()
+		if command == "relay-accept" {
+			if err := node.AcceptRelayConfig(dir, p.Addresses); err != nil {
+				return errorCode(err), err
+			}
+			return 0, emit([]byte(`{"active":false}`))
+		}
 		if command == "relays" {
 			cfg, err := config.LoadClient(filepath.Join(dir, "config.json"))
 			if err != nil {

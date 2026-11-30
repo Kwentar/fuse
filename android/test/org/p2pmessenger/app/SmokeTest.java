@@ -66,6 +66,48 @@ public class SmokeTest extends Instrumentation {
         if(failure.get()!=null)throw new IOException("Card controls",failure.get());
         report("cards","PASS: message link, copy control, inline file, completion order, relay parsing");
     }
+    void acceptChatInvitation(MainActivity activity, Engine engine, String invited) throws Exception {
+        long deadline=System.currentTimeMillis()+60000;
+        android.view.View root=activity.getWindow().getDecorView();
+        boolean[] opened={false}, clicked={false}, added={false};
+        while(System.currentTimeMillis()<deadline && !added[0]){
+            runOnMainSync(()->{
+                if(!opened[0]){
+                    android.view.View add=findText(root,"＋ Новый контакт");
+                    if(add==null)return;
+                    android.view.ViewGroup contacts=(android.view.ViewGroup)add.getParent();
+                    for(int i=0;i<contacts.getChildCount();i++){
+                        if(!(contacts.getChildAt(i) instanceof android.widget.ListView))continue;
+                        android.widget.ListView list=(android.widget.ListView)contacts.getChildAt(i);
+                        for(int pos=0;pos<list.getCount();pos++){
+                            JSONObject contact=(JSONObject)list.getItemAtPosition(pos);
+                            if(args.getString("peer").equals(contact.optString("peer_id"))){
+                                opened[0]=list.performItemClick(list.getAdapter().getView(pos,null,list),pos,list.getItemIdAtPosition(pos));
+                                return;
+                            }
+                        }
+                    }
+                }else if(!clicked[0]){
+                    android.view.View button=findText(root,"Добавить relay");
+                    if(button!=null && button.isEnabled())clicked[0]=button.performClick();
+                }else{
+                    android.view.View badge=findText(root,"Добавлено");
+                    added[0]=badge!=null && !badge.isEnabled();
+                }
+            });
+            Thread.sleep(200);
+        }
+        if(!added[0])throw new IOException("Chat invitation: opened="+opened[0]+" clicked="+clicked[0]);
+        JSONObject cfg=engine.first("status").getJSONObject("config");
+        for(String key:new String[]{"bootstrap_nodes","relay_nodes"}){
+            int found=0;JSONArray nodes=cfg.getJSONArray(key);
+            for(int i=0;i<nodes.length();i++)if(invited.equals(nodes.getString(i)))found++;
+            if(found!=1)throw new IOException("Invited server missing or duplicated: "+key);
+        }
+        String health=engine.first("relay-check",invited).getString("state");
+        if(!Arrays.asList("available","reserved").contains(health))throw new IOException("Invited relay: "+health);
+        report("relay_chat","PASS: one tap in the received card; second server active and reachable");
+    }
     private static android.widget.TextView findText(android.view.View view,String text){
         if(view instanceof android.widget.TextView && text.contentEquals(((android.widget.TextView)view).getText()))return (android.widget.TextView)view;
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;
@@ -123,7 +165,11 @@ public class SmokeTest extends Instrumentation {
                         Thread.sleep(500);
                     }
                 }
+                String invited=args.getString("invited","");
+                if(!invited.isEmpty() && engine.first("status").getJSONObject("config").getJSONArray("relay_nodes").toString().contains(invited))
+                    throw new IOException("Invited server was active before the tap");
                 report("pair","ready");
+                if(!invited.isEmpty())acceptChatInvitation(activity,engine,invited);
                 JSONObject sent=engine.callInput("Привет с Android 👋\nВторая строка","send",peer,"--stdin").get(0);
                 if(!"delivered".equals(sent.optString("status")))throw new IOException("Text: "+sent);
                 report("text",sent.toString());

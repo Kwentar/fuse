@@ -1,15 +1,23 @@
 package node
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
-	"fuse/internal/config"
-	"fuse/internal/securefs"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"fuse/internal/appinit"
+	"fuse/internal/config"
+	netstack "fuse/internal/network"
+	"fuse/internal/securefs"
+	"fuse/internal/server"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 func TestRelayConfiguration(t *testing.T) {
@@ -55,6 +63,83 @@ func TestRelayConfiguration(t *testing.T) {
 	if e != nil || len(stored.Bootstrap) != 0 || len(stored.Relays) != 0 {
 		t.Fatal("remove damaged other settings", stored, e)
 	}
+}
+
+func TestAcceptFirstRelayWhileRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	sc := config.DefaultServer()
+	sc.DataDir = filepath.Join(t.TempDir(), "server")
+	sc.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
+	sc.AllowPrivate = true
+	relay, err := server.Open(ctx, sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	address := relay.Host.Addrs()[0].String() + "/p2p/" + relay.Host.ID().String()
+	alias := strings.Replace(address, "/ip4/127.0.0.1/", "/dns4/localhost/", 1)
+
+	dir := filepath.Join(t.TempDir(), "client")
+	cfg := config.DefaultClient()
+	cfg.SmartRouting, cfg.AllowPrivate = true, true
+	cfg.Relays, cfg.Bootstrap = nil, nil
+	if _, err := appinit.Init(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	client, err := Open(ctx, dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	id := client.Host.ID()
+	if err := client.acceptRelays([]string{address, "broken"}); err == nil {
+		t.Fatal("invalid invitation accepted")
+	}
+	saved, err := config.LoadClient(filepath.Join(dir, "config.json"))
+	if err != nil || len(saved.Relays)+len(saved.Bootstrap)+len(client.Status().Config.Relays) != 0 {
+		t.Fatal("partial write", err)
+	}
+	// A manually saved address is still missing from discovery until acceptance.
+	if _, err := client.UpdateRelay(address, false, false); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := client.acceptRelays([]string{address, alias, address}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{address, alias}
+	saved, err = config.LoadClient(filepath.Join(dir, "config.json"))
+	live := client.Status().Config
+	if err != nil || !slices.Equal(saved.Relays, want) || !slices.Equal(saved.Bootstrap, want) || !slices.Equal(live.Relays, want) || !slices.Equal(live.Bootstrap, want) {
+		t.Fatal("invitation must activate both addresses once in both lists", err)
+	}
+	// Loopback circuit addresses are not publicly advertised. Dial the invited
+	// server explicitly from a third host which knows no direct path to the client.
+	key, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, err := netstack.NewHost(key, nil, nil, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	target := peer.AddrInfo{ID: id, Addrs: []ma.Multiaddr{ma.StringCast(address + "/p2p-circuit")}}
+	for ctx.Err() == nil {
+		if client.Status().Bootstrap == "connected" {
+			if err = caller.Connect(ctx, target); err == nil {
+				for _, conn := range caller.Network().ConnsToPeer(id) {
+					if _, err := conn.RemoteMultiaddr().ValueForProtocol(ma.P_CIRCUIT); err == nil {
+						return
+					}
+				}
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("new relay did not carry a circuit to the running client: %v", err)
 }
 
 func TestRelayHealth(t *testing.T) {

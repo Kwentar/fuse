@@ -72,7 +72,8 @@ static class RelayShare {
     public static string[] Parse(string text) {
         var lines=text.Replace("\r","").Split('\n').Select(x=>x.Trim()).ToArray();
         if(lines.Length==0||lines[0]!=Marker)return new string[0];
-        return lines.Skip(1).TakeWhile(x=>x.StartsWith("/")&&x.Contains("/p2p/")&&!x.Any(Char.IsWhiteSpace)).Distinct().ToArray();
+        var addresses=lines.Skip(1).TakeWhile(x=>x.StartsWith("/")).Distinct().ToArray();
+        return addresses.Any(x=>!x.Contains("/p2p/")||x.Any(Char.IsWhiteSpace))?new string[0]:addresses;
     }
     public static string Format(IEnumerable<string> rows) { return Marker+"\n"+String.Join("\n",rows)+"\n"+Footer; }
     public static string Summary(string message,string[] addresses,Func<string,string> describe) {

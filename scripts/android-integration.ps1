@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 Push-Location $project
 $processes=@()
+$reversePorts=@()
 try {
     $adb=Join-Path $project '.tools/android/sdk/platform-tools/adb.exe'
     $physical=$Serial -notmatch '^emulator-[0-9]+$'
@@ -30,23 +31,30 @@ try {
         $server=Join-Path $folder 'bootstrap.exe'
         go build -trimpath -ldflags '-s -w -checklinkname=0' -o $server ./cmd/bootstrap
         if($LASTEXITCODE){throw 'Local relay build failed'}
-        $cfg=Join-Path $folder 'server.json'
         $relayBind=if($UsbBootstrap){'127.0.0.1'}else{$bindAddress}
-        $serverConfig=@{data_dir=(Join-Path $folder 'relay');listen_addrs=@("/ip4/$relayBind/tcp/0");allow_private_addresses=$true}
-        [IO.File]::WriteAllText($cfg,($serverConfig|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-        $relayProcess=Start-Process $server -ArgumentList "-config `"$cfg`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/relay.log" -RedirectStandardError "$folder/relay.err"
-        $processes+=$relayProcess
-        $until=(Get-Date).AddSeconds(20)
-        do {Start-Sleep -Milliseconds 200;$line=Get-Content "$folder/relay.log" -TotalCount 1}while(!$line -and !$relayProcess.HasExited -and (Get-Date) -lt $until)
-        if(!$line){throw 'Test relay did not start'}
-        $localAddress=(($line|ConvertFrom-Json).addresses|Select-Object -First 1)
-        $network=@{relay_nodes=@($localAddress);bootstrap_nodes=@($localAddress)}
-        if($UsbBootstrap){
-            $relayPort=$localAddress.Split('/')[4]
-            & $adb -s $Serial reverse --no-rebind "tcp:$relayPort" "tcp:$relayPort"
-            if($LASTEXITCODE){throw 'USB bootstrap port unavailable'}
-            $reversePort=$relayPort;$androidRelay=$localAddress
-        }else{$androidRelay=$localAddress.Replace("/ip4/$bindAddress/","/ip4/$phoneHost/")}
+        foreach($name in 'initial','invited'){
+            $cfg=Join-Path $folder "$name.json"
+            $serverConfig=@{data_dir=(Join-Path $folder $name);listen_addrs=@("/ip4/$relayBind/tcp/0");allow_private_addresses=$true}
+            [IO.File]::WriteAllText($cfg,($serverConfig|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+            $relayProcess=Start-Process $server -ArgumentList "-config `"$cfg`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/$name.log" -RedirectStandardError "$folder/$name.err"
+            $processes+=$relayProcess
+            $until=(Get-Date).AddSeconds(20)
+            do {Start-Sleep -Milliseconds 200;$line=Get-Content "$folder/$name.log" -TotalCount 1}while(!$line -and !$relayProcess.HasExited -and (Get-Date) -lt $until)
+            if(!$line){throw "Test relay $name did not start"}
+            $localAddress=(($line|ConvertFrom-Json).addresses|Select-Object -First 1)
+            $deviceAddress=$localAddress.Replace("/ip4/$bindAddress/","/ip4/$phoneHost/")
+            if($UsbBootstrap){
+                $relayPort=$localAddress.Split('/')[4]
+                & $adb -s $Serial reverse --no-rebind "tcp:$relayPort" "tcp:$relayPort"
+                if($LASTEXITCODE){throw 'USB bootstrap port unavailable'}
+                $reversePorts+=$relayPort
+                $deviceAddress=$localAddress
+            }
+            if($name -eq 'initial'){
+                $network=@{relay_nodes=@($localAddress);bootstrap_nodes=@($localAddress)}
+                $androidRelay=$deviceAddress
+            }else{$invitedRelay=$deviceAddress}
+        }
     }
     $data=Join-Path $folder 'windows'
     function Client($arguments){$out=& $exe --data-dir $data --json @arguments;if($LASTEXITCODE){throw "Client failed: $out"};@($out|ForEach-Object{$_|ConvertFrom-Json})}
@@ -63,12 +71,13 @@ try {
     $config.relay_nodes=@($network.relay_nodes)
     [IO.File]::WriteAllText($configPath,($config|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
     $processes+=Start-Process $exe -ArgumentList "--data-dir `"$data`" run" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/windows.log" -RedirectStandardError "$folder/windows.err"
-    $apk=if($physical){'dist/android/fuse-0.5.0-preview-test-arm64.apk'}else{'dist/android/fuse-0.5.0-preview-emulator-x86_64.apk'}
+    $apk=if($physical){'dist/android/fuse-0.5.1-preview-test-arm64.apk'}else{'dist/android/fuse-0.5.1-preview-emulator-x86_64.apk'}
     & $adb -s $Serial install -r $apk
     if($LASTEXITCODE){throw 'APK install failed'}
     & $adb -s $Serial shell pm grant --user current $testPackage android.permission.POST_NOTIFICATIONS
     $mode=if($RelayOnly){'relay'}else{'lan'}
-    $test=Start-Process $adb -ArgumentList "-s $Serial shell am instrument --user current -w -e mode $mode -e endpoint ${phoneHost}:$directPort -e relay $androidRelay -e peer $winID $testPackage/org.p2pmessenger.app.SmokeTest" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/test.log" -RedirectStandardError "$folder/test.err"
+    $invitationOption=if($invitedRelay){"-e invited $invitedRelay"}else{''}
+    $test=Start-Process $adb -ArgumentList "-s $Serial shell am instrument --user current -w $invitationOption -e mode $mode -e endpoint ${phoneHost}:$directPort -e relay $androidRelay -e peer $winID $testPackage/org.p2pmessenger.app.SmokeTest" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$folder/test.log" -RedirectStandardError "$folder/test.err"
     $processes+=$test
     $end=(Get-Date).AddSeconds(120);$androidID=''
     do {
@@ -89,6 +98,11 @@ try {
         if($test.HasExited){throw "Instrumentation exited: $log"}
     }while((Get-Date)-lt $end)
     if($log -notmatch 'pair=ready'){throw "Android did not pair with the test client: $log"}
+    if($invitedRelay){
+        $invite="Fuse relay v1`n$androidRelay`n$invitedRelay"
+        $sentInvite=$invite | & $exe --data-dir $data --json send $androidID --stdin
+        if($LASTEXITCODE -or ($sentInvite|ConvertFrom-Json).status -ne 'delivered'){throw 'Relay invitation was not delivered'}
+    }
     $reply=Client @('send',$androidID,'Hello from Windows')
     if($reply.status -ne 'delivered'){throw 'Windows text not delivered'}
     $source=Join-Path $folder 'from-windows.bin';$f=[IO.File]::Create($source);$f.SetLength(20MB);$f.Dispose()
@@ -106,4 +120,4 @@ try {
     $results=@{android='PASS';text='both directions';file_bytes_each=20MB;sha256='verified at both receivers';outgoing_route=$outgoing.route;incoming_route=$incoming.route;folder=$folder}
     $results|ConvertTo-Json|Set-Content "$folder/results.json"
     $results|ConvertTo-Json
-} finally {if($reversePort){& $adb -s $Serial reverse --remove "tcp:$reversePort"|Out-Null};foreach($p in $processes){if(-not $p.HasExited){Stop-Process -Id $p.Id}};Pop-Location}
+} finally {foreach($reversePort in $reversePorts){& $adb -s $Serial reverse --remove "tcp:$reversePort"|Out-Null};foreach($p in $processes){if(-not $p.HasExited){Stop-Process -Id $p.Id}};Pop-Location}
