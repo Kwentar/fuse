@@ -134,6 +134,15 @@ func (n *Node) Control(ctx context.Context, req ipc.Request, emit func(any) erro
 			}
 		}
 		return nil
+	case "connect-lan":
+		id, e := discovery.ParseID(p.Peer)
+		if e != nil {
+			return e
+		}
+		if e = n.connectLAN(ctx, id, p.Address); e != nil {
+			return e
+		}
+		return emit(RouteState{Stage: "connected", Route: "lan"})
 	case "add-contact":
 		id, e := discovery.ParseID(p.Peer)
 		if e != nil {

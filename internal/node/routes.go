@@ -12,6 +12,8 @@ import (
 	manet "github.com/multiformats/go-multiaddr/net"
 	"github.com/wlynxg/anet"
 	"net"
+	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -55,6 +57,53 @@ func sameLAN(a ma.Multiaddr) bool {
 	return false
 }
 func (n *Node) allowLAN(p peer.ID, a ma.Multiaddr) bool { return sameLAN(a) && n.knownContact(p) }
+
+// connectLAN introduces a saved peer when its Bonjour announcement is missing.
+// The address is a dial hint. Only an authenticated LAN stream can confirm the route.
+func (n *Node) connectLAN(ctx context.Context, p peer.ID, endpoint string) error {
+	if !n.Config.SmartRouting {
+		return errors.New("SMART_ROUTING_REQUIRED")
+	}
+	if !n.knownContact(p) {
+		return errors.New("CONTACT_NOT_FOUND")
+	}
+	target, err := netip.ParseAddrPort(endpoint)
+	if err != nil || target.Port() == 0 || target.Addr().Zone() != "" {
+		return errors.New("INVALID_LAN_ADDRESS")
+	}
+	addr, err := manet.FromNetAddr(net.TCPAddrFromAddrPort(target))
+	if err != nil || !sameLAN(addr) {
+		return errors.New("INVALID_LAN_ADDRESS")
+	}
+	ctx, cancel := context.WithTimeout(network.WithForceDirectDial(ctx, "fuse-lan"), 6*time.Second)
+	defer cancel()
+	if err := n.Host.Connect(ctx, peer.AddrInfo{ID: p, Addrs: []ma.Multiaddr{addr}}); err != nil {
+		return errors.New("LAN_CONNECT_FAILED")
+	}
+	stream, err := n.Host.NewStream(network.WithNoDial(ctx, "fuse-lan"), p, routeProtocol)
+	if err != nil {
+		return errors.New("LAN_ROUTE_NOT_CONFIRMED")
+	}
+	defer stream.Close()
+	if !sameLAN(stream.Conn().RemoteMultiaddr()) {
+		stream.Reset()
+		return errors.New("LAN_ROUTE_NOT_CONFIRMED")
+	}
+	stream.SetDeadline(deadline(ctx, 5*time.Second))
+	var offer routeOffer
+	if wire.Write(stream, n.localOffer()) != nil || wire.Read(stream, &offer) != nil || offer.Version != 1 || len(offer.Addresses) > 8 {
+		stream.Reset()
+		return errors.New("LAN_ROUTE_NOT_CONFIRMED")
+	}
+	if addr.Equal(stream.Conn().RemoteMultiaddr()) && !slices.Contains(offer.Addresses, addr.String()) {
+		// Keep the confirmed listener even if the other side advertises only a VPN interface.
+		offer.Addresses = append([]string{addr.String()}, offer.Addresses[:min(7, len(offer.Addresses))]...)
+	}
+	n.acceptOffer(p, offer)
+	n.setRoute(p, "connected", "lan")
+	return nil
+}
+
 func (n *Node) HandlePeerFound(p peer.AddrInfo) {
 	var addresses []ma.Multiaddr
 	for _, a := range p.Addrs {
@@ -173,7 +222,9 @@ func (n *Node) receiveRoutes(s network.Stream) {
 		return
 	}
 	n.acceptOffer(p, o)
-	wire.Write(s, n.localOffer())
+	if wire.Write(s, n.localOffer()) == nil && sameLAN(s.Conn().RemoteMultiaddr()) {
+		n.setRoute(p, "connected", "lan")
+	}
 }
 func (n *Node) tryDirect(ctx context.Context, p peer.ID, addresses []ma.Multiaddr, proto protocol.ID, route string) (network.Stream, error) {
 	if len(addresses) == 0 {

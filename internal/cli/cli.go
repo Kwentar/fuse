@@ -93,7 +93,7 @@ func run(args []string) (int, error) {
 		}
 	}
 	if len(pos) == 0 || pos[0] == "help" || pos[0] == "--help" {
-		fmt.Println("messenger [--data-dir PATH] [--json] init|id|run|status|find PEER|send PEER TEXT|retry ID|history [PEER] [--limit N]|peers|version\nsend PEER --stdin reads up to 64 KiB UTF-8; run must stay open.")
+		fmt.Println("messenger [--data-dir PATH] [--json] init|id|run|status|find PEER|connect-lan PEER IP:PORT|send PEER TEXT|retry ID|history [PEER] [--limit N]|peers|version\nsend PEER --stdin reads up to 64 KiB UTF-8; run must stay open.")
 		return 0, nil
 	}
 	if pos[0] == "version" {
@@ -240,6 +240,11 @@ func run(args []string) (int, error) {
 		if len(pos) != 1 {
 			return 2, errors.New("USAGE: contacts")
 		}
+	case "connect-lan":
+		if len(pos) != 3 {
+			return 2, errors.New("USAGE: connect-lan PEER IP:PORT")
+		}
+		p.Peer, p.Address = pos[1], pos[2]
 	case "add-contact":
 		if len(pos) != 3 {
 			return 2, errors.New("USAGE: add-contact PEER NAME")

@@ -65,6 +65,8 @@ pwsh -File scripts/build-gui.ps1
 
 В Windows есть постоянная панель последних файлов, объединённая лента чата, копирование файла для вставки в Проводнике и настройка relay. Проверки на отдельных профилях: `pwsh -File scripts/test-windows-ui.ps1 -Integration`; сетевые Go-тесты: `pwsh -File scripts/test-node.ps1 -Timeout 5m`. Подробности и оставшаяся ручная приёмка — [Windows GUI](docs/gui-files.md).
 
+Если Windows и Mac в одной локальной сети, но Fuse не находит контакт автоматически, откройте его чат в Windows и выберите **⋯ → Подключиться по адресу в локальной сети…**. Как узнать порт ядра на Mac, описано в [инструкции по прямому подключению](docs/gui-files.md#windows-lan-connect).
+
 ### Android
 
 Нужны JDK 17, Android SDK platform/build-tools 35 и закреплённый Go:

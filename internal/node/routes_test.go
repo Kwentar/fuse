@@ -3,10 +3,65 @@ package node
 import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	manet "github.com/multiformats/go-multiaddr/net"
 	"net"
 	"testing"
 	"time"
 )
+
+func TestManualLANConnect(t *testing.T) {
+	ctx, a, b, _, _ := testPair(t, true)
+	defer b.Close()
+	peerID := b.Host.ID()
+	addresses, err := b.Host.Network().InterfaceListenAddresses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target string
+	for _, addr := range addresses {
+		if sameLAN(addr) {
+			_, target, err = manet.DialArgs(addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if target == "" {
+		t.Skip("requires a private LAN interface")
+	}
+	if err := a.connectLAN(ctx, peerID, target); err == nil || err.Error() != "CONTACT_NOT_FOUND" {
+		t.Fatal("unknown contact", err)
+	}
+	if err := a.AddContact(peerID, "receiver"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"example.test:443", "127.0.0.1:80", "1.1.1.1:80", "[::1]:80", "invalid", "127.0.0.1:0"} {
+		if err := a.connectLAN(ctx, peerID, invalid); err == nil || err.Error() != "INVALID_LAN_ADDRESS" {
+			t.Fatal(invalid, err)
+		}
+	}
+	if err := a.connectLAN(ctx, peerID, target); err == nil || err.Error() != "LAN_ROUTE_NOT_CONFIRMED" {
+		t.Fatal("remote did not authorize the route", err)
+	}
+	if a.Status().Routes[peerID.String()].Stage == "connected" {
+		t.Fatal("unconfirmed route marked connected")
+	}
+	if err := b.AddContact(a.Host.ID(), "sender"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.connectLAN(ctx, peerID, target); err != nil {
+		t.Fatal(err)
+	}
+	want := RouteState{Stage: "connected", Route: "lan"}
+	until := time.Now().Add(time.Second)
+	for b.Status().Routes[a.Host.ID().String()] != want && time.Now().Before(until) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.Status().Routes[peerID.String()] != want || b.Status().Routes[a.Host.ID().String()] != want {
+		t.Fatal("route not established on both sides")
+	}
+}
 
 func TestRouteListenersUseProvidedAndroidInterfaces(t *testing.T) {
 	listeners := []ma.Multiaddr{ma.StringCast("/ip4/0.0.0.0/tcp/50123")}

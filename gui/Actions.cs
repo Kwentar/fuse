@@ -9,6 +9,29 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 sealed partial class Messenger {
+    async Task ConnectLAN() {
+        if(!NeedContact())return;
+        string target=peer;
+        using(var dialog=new Form{Text="Подключение к "+contacts.SelectedItem,ClientSize=new Size(460,140),
+            Font=Font,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}) {
+            var label=new Label{Text="Локальный IP и TCP-порт Fuse на устройстве контакта",AutoSize=true,Left=16,Top=14};
+            var address=new TextBox{Left=16,Top=42,Width=428,AccessibleName="IP:порт"};
+            var ok=new Button{Text="Подключиться",Left=192,Top=93,Width=142,DialogResult=DialogResult.OK};
+            var cancel=new Button{Text="Отмена",Left=344,Top=93,Width=100,DialogResult=DialogResult.Cancel};
+            dialog.Controls.AddRange(new Control[]{label,address,ok,cancel});dialog.AcceptButton=ok;dialog.CancelButton=cancel;
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            Notify("Проверяем соединение с контактом…");
+            try { await Call("connect-lan",target,address.Text.Trim()); }
+            catch(IOException ex) {
+                if(ex.Message.Contains("INVALID_LAN_ADDRESS"))throw new IOException("Введите локальный IP и порт через двоеточие. Устройства должны быть в одной подсети.");
+                if(ex.Message.Contains("LAN_CONNECT_FAILED"))throw new IOException("Контакт не ответил с ожидаемым Peer ID. Проверьте адрес и текущий TCP-порт Fuse.");
+                if(ex.Message.Contains("LAN_ROUTE_NOT_CONFIRMED"))throw new IOException("Fuse не подтвердил локальный маршрут. Проверьте, что ваш Peer ID добавлен в контакты на другом устройстве и там включён LAN-поиск.");
+                throw;
+            }
+            if(peer==target)Notify("Контакт подключён по локальной сети");
+            await Poll();
+        }
+    }
     async Task PickFiles(){if(!NeedContact())return;using(var dialog=new OpenFileDialog{Multiselect=true,Title="Добавить файлы"})if(dialog.ShowDialog(this)==DialogResult.OK)await QueueFiles(dialog.FileNames);}
     async Task PickFolder(){if(!NeedContact())return;using(var dialog=new FolderBrowserDialog{Description="Вложенные файлы будут отправлены отдельно, без структуры папок"})if(dialog.ShowDialog(this)==DialogResult.OK)await QueueFiles(new[]{dialog.SelectedPath});}
     async Task QueueFiles(string[] selection){

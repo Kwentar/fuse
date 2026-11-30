@@ -82,6 +82,7 @@ sealed partial class Messenger {
         var more=MenuButton("\uE712","Действия чата",chatMenu);more.Dock=DockStyle.Right;more.BackColor=Color.White;
         MenuAction(chatMenu,"Показать более ранние сообщения",async()=>{historyLimit=Math.Min(2000,historyLimit+200);await RefreshChat();});
         MenuAction(chatMenu,"Поделиться relay…",ShareRelays);
+        MenuAction(chatMenu,"Подключиться по адресу в локальной сети…",ConnectLAN);
         chatMenu.Opening+=(s,e)=>{foreach(ToolStripItem entry in chatMenu.Items)entry.Enabled=peer!="";};
         contactAvatar=new Panel{Dock=DockStyle.Left,Width=58,Margin=Padding.Empty};
         contactAvatar.Paint+=(s,e)=>{if(peer=="")Theme.DrawSignal(e.Graphics,new Rectangle(2,4,40,40));else Theme.Avatar(e.Graphics,new Rectangle(0,4,44,44),title.Text);};
