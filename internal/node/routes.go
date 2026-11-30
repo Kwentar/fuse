@@ -10,7 +10,6 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 	ma "github.com/multiformats/go-multiaddr"
 	manet "github.com/multiformats/go-multiaddr/net"
-	"github.com/wlynxg/anet"
 	"net"
 	"net/netip"
 	"slices"
@@ -45,7 +44,7 @@ func sameLAN(a ma.Multiaddr) bool {
 	if ip == nil || !ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return false
 	}
-	addresses, e := anet.InterfaceAddrs()
+	addresses, e := routeInterfaces()
 	if e != nil {
 		return false
 	}
@@ -132,7 +131,7 @@ func (n *Node) localOffer() routeOffer {
 	o := routeOffer{Version: 1, Addresses: []string{}}
 	// libp2p's InterfaceListenAddresses uses net.InterfaceAddrs, which can fail
 	// inside Android's app sandbox. Resolve wildcard listeners with anet too.
-	interfaces, _ := anet.InterfaceAddrs()
+	interfaces, _ := routeInterfaces()
 	addresses := resolveRouteListeners(n.Host.Network().ListenAddresses(), interfaces)
 	seen := map[string]bool{}
 	for _, a := range append(addresses, n.Host.Addrs()...) {

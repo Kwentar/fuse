@@ -17,7 +17,20 @@ final class DownloadsStore {
     static String folder(Context c){return c.getSharedPreferences("downloads",0).getString("tree","");}
     static void folder(Context c,Uri uri){c.getSharedPreferences("downloads",0).edit().putString("tree",uri.toString()).apply();}
     static String error(Context c,JSONObject r){return c.getSharedPreferences("downloads",0).getString(r.optString("peer_id")+":"+r.optString("file_id")+":error","");}
-    void scan(){if(stopped)return;try{for(JSONObject r:engine.call("files")){if(stopped)return;if("in".equals(r.optString("direction"))&&"stored".equals(r.optString("status"))&&r.optString("export_path").isEmpty()){
+    synchronized void deleteExport(JSONObject row)throws Exception{
+        if(!"in".equals(row.optString("direction")))return;
+        String key=row.getString("peer_id")+":"+row.getString("file_id");
+        String created=prefs.getString(key,"");
+        if(created.isEmpty())return;
+        Uri uri=Uri.parse(created);
+        if(!"content".equals(uri.getScheme()))throw new IOException("Некорректный адрес загрузки");
+        try{
+            if(prefs.getBoolean(key+":mediaStore",false))context.getContentResolver().delete(uri,null,null);
+            else if(!DocumentsContract.deleteDocument(context.getContentResolver(),uri))throw new IOException("Не удалось удалить документ");
+        }catch(FileNotFoundException ignored){}
+        prefs.edit().remove(key).remove(key+":complete").remove(key+":mediaStore").remove(key+":error").commit();
+    }
+    synchronized void scan(){if(stopped)return;try{for(JSONObject r:engine.call("files")){if(stopped)return;if(!r.optBoolean("hidden")&&"in".equals(r.optString("direction"))&&"stored".equals(r.optString("status"))&&r.optString("export_path").isEmpty()){
         String key=r.optString("peer_id")+":"+r.optString("file_id")+":error";
         try{publish(r);prefs.edit().remove(key).apply();}catch(Exception e){notice="Сохранение: "+e.getMessage();prefs.edit().putString(key,notice).apply();}
     }}}catch(Exception e){notice="Сохранение: "+e.getMessage();}}

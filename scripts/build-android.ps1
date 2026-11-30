@@ -1,4 +1,4 @@
-param([string]$JavaHome='', [string]$SdkRoot='', [switch]$Emulator)
+param([string]$JavaHome='', [string]$SdkRoot='', [switch]$Emulator, [switch]$DeviceTest)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/go-env.ps1"
 $project=Split-Path -Parent $PSScriptRoot
@@ -13,6 +13,8 @@ try {
     if(-not (Test-Path $androidJar)){throw 'Install Android SDK platform 35 and build-tools 35.0.0 first'}
     $build=Join-Path $project ('.local/android-build-'+[guid]::NewGuid().ToString('N'))
     $abi='arm64-v8a';$suffix='arm64'
+    $testBuild=$Emulator -or $DeviceTest
+    if($DeviceTest){$suffix='test-arm64'}
     $env:GOOS='android';$env:GOARCH='arm64';$env:CGO_ENABLED='0'
     if($Emulator){
         $abi='x86_64';$suffix='emulator-x86_64';$env:GOARCH='amd64';$env:CGO_ENABLED='1'
@@ -23,15 +25,29 @@ try {
     # Required by pinned anet v0.0.5 for Go >=1.23, per its upstream documentation.
     go build -trimpath -ldflags '-s -w -checklinkname=0' -o "$build/package/lib/$abi/libmessenger.so" ./cmd/client
     if($LASTEXITCODE){throw 'Android engine build failed'}
+    go build -trimpath -ldflags '-s -w -checklinkname=0' -o "$build/package/lib/$abi/librelaysetup.so" ./cmd/relay-setup
+    if($LASTEXITCODE){throw 'Android relay installer build failed'}
+    $env:GOOS='linux';$env:GOARCH='amd64';$env:CGO_ENABLED='0'
+    go build -trimpath -ldflags '-s -w -checklinkname=0' -o "$build/package/assets/bootstrap-node-linux-amd64" ./cmd/bootstrap
+    if($LASTEXITCODE){throw 'Linux relay build failed'}
     $sources=@(Get-ChildItem android/src -Filter *.java -Recurse | ForEach-Object FullName)
-    if($Emulator){$sources+=@(Get-ChildItem android/test -Filter *.java -Recurse | ForEach-Object FullName)}
+    if($testBuild){$sources+=@(Get-ChildItem android/test -Filter *.java -Recurse | ForEach-Object FullName)}
     & "$JavaHome/bin/javac.exe" -encoding UTF-8 --release 8 -classpath $androidJar -d "$build/classes" @sources
     if($LASTEXITCODE){throw 'Android Java compilation failed'}
     & "$JavaHome/bin/jar.exe" cf "$build/classes.jar" -C "$build/classes" .
     & "$buildTools/d8.bat" --lib $androidJar --min-api 26 --output "$build/dex" "$build/classes.jar"
     if($LASTEXITCODE){throw 'DEX compilation failed'}
     $manifest=Join-Path $project 'android/AndroidManifest.xml'
-    if($Emulator){$content=[IO.File]::ReadAllText($manifest).Replace('<application ','<application android:debuggable="true" ').Replace('</application>','<provider android:name=".TestFileProvider" android:authorities="org.p2pmessenger.app.test" android:exported="false" /></application>').Replace('</manifest>','<instrumentation android:name=".SmokeTest" android:targetPackage="org.p2pmessenger.app" /></manifest>');$manifest=Join-Path $build 'AndroidManifest.xml';[IO.File]::WriteAllText($manifest,$content)}
+    if($testBuild){
+        $package='org.p2pmessenger.app'
+        $testPackage="$package.uitest"
+        $content=[IO.File]::ReadAllText($manifest).Replace("package=`"$package`"","package=`"$testPackage`"")
+        $content=$content.Replace('android:name=".','android:name="org.p2pmessenger.app.').Replace("$package.transfers","$testPackage.transfers")
+        $content=$content.Replace('<application ','<application android:debuggable="true" ').Replace('android:label="fuse"','android:label="Fuse Test"')
+        $content=$content.Replace('</application>',"<provider android:name=`"$package.TestFileProvider`" android:authorities=`"$testPackage.test`" android:exported=`"false`" /></application>")
+        $content=$content.Replace('</manifest>',"<instrumentation android:name=`"$package.SmokeTest`" android:targetPackage=`"$testPackage`" /></manifest>")
+        $manifest=Join-Path $build 'AndroidManifest.xml';[IO.File]::WriteAllText($manifest,$content)
+    }
     & "$buildTools/aapt2.exe" link -I $androidJar --manifest $manifest -o "$build/unsigned.apk"
     if($LASTEXITCODE){throw 'Manifest compilation failed'}
     Copy-Item "$build/dex/classes.dex" "$build/package/classes.dex"
@@ -44,7 +60,7 @@ try {
         & "$JavaHome/bin/keytool.exe" -genkeypair -keystore $key -storepass android -keypass android -alias preview -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=fuse Preview'
         if($LASTEXITCODE){throw 'Preview signing key creation failed'}
     }
-    $apk=Join-Path $project "dist/android/fuse-0.4.2-preview-$suffix.apk"
+    $apk=Join-Path $project "dist/android/fuse-0.5.0-preview-$suffix.apk"
     & "$buildTools/apksigner.bat" sign --ks $key --ks-pass pass:android --key-pass pass:android --out $apk "$build/aligned.apk"
     if($LASTEXITCODE){throw 'APK signing failed'}
     & "$buildTools/apksigner.bat" verify --verbose $apk

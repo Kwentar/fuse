@@ -64,15 +64,22 @@ func checkHostFile(path string, d dialog) ssh.HostKeyCallback {
 func authMethods(r request, d dialog) ([]ssh.AuthMethod, func(), error) {
 	closeAuth := func() {}
 	var methods []ssh.AuthMethod
-	if r.Key != "" {
-		st, err := os.Stat(r.Key)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
-			return nil, closeAuth, errors.New("Выберите файл приватного SSH-ключа.")
+	if r.Key != "" || len(r.KeyPEM) > 0 {
+		key := r.KeyPEM
+		if len(key) > 1<<20 {
+			return nil, closeAuth, errors.New("Файл SSH-ключа слишком большой.")
 		}
-		key, err := os.ReadFile(r.Key)
-		if err != nil {
-			return nil, closeAuth, errors.New("Не удалось открыть выбранный SSH-ключ.")
+		if r.Key != "" {
+			st, err := os.Stat(r.Key)
+			if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
+				return nil, closeAuth, errors.New("Выберите файл приватного SSH-ключа.")
+			}
+			key, err = os.ReadFile(r.Key)
+			if err != nil {
+				return nil, closeAuth, errors.New("Не удалось открыть выбранный SSH-ключ.")
+			}
 		}
+		defer clear(key)
 		signer, err := ssh.ParsePrivateKey(key)
 		var encrypted *ssh.PassphraseMissingError
 		if errors.As(err, &encrypted) {

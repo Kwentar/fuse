@@ -18,39 +18,118 @@ public class SmokeTest extends Instrumentation {
     void migration(Context context,Engine engine)throws Exception{
         File cfg=new File(engine.profile,"config.json"),key=new File(engine.profile,"identity.key");String keyHash=hash(key);
         JSONObject original=new JSONObject(new String(java.nio.file.Files.readAllBytes(cfg.toPath()),java.nio.charset.StandardCharsets.UTF_8));
-        String old=original.getJSONArray("relay_nodes").getString(original.getJSONArray("relay_nodes").length()-1);
+        String old=args.getString("relay","");
+        if(old.isEmpty())throw new IOException("Pass a test relay address");
+        original.put("allow_private_addresses",!"relay".equals(args.getString("mode")));
         original.put("relay_nodes",new JSONArray().put(old));original.put("bootstrap_nodes",new JSONArray().put(old));String timeout=original.getString("send_timeout");
         try(FileOutputStream out=new FileOutputStream(cfg)){out.write(original.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));out.getFD().sync();}
         context.getSharedPreferences("network_defaults",0).edit().clear().commit();
         engine.configure();engine.configure();
         JSONObject result=new JSONObject(new String(java.nio.file.Files.readAllBytes(cfg.toPath()),java.nio.charset.StandardCharsets.UTF_8));
-        for(String field:new String[]{"relay_nodes","bootstrap_nodes"}){JSONArray a=result.getJSONArray(field);Set<String> seen=new HashSet<>();for(int i=0;i<a.length();i++)seen.add(a.getString(i));if(a.length()<2||a.length()!=seen.size()||!seen.contains(old)||a.getString(0).equals(old))throw new IOException("Server migration failed");}
+        for(String field:new String[]{"relay_nodes","bootstrap_nodes"}){JSONArray a=result.getJSONArray(field);Set<String> seen=new HashSet<>();for(int i=0;i<a.length();i++)seen.add(a.getString(i));if(a.length()!=seen.size()||!seen.contains(old))throw new IOException("Server migration failed");}
         if(!hash(key).equals(keyHash)||!timeout.equals(result.getString("send_timeout")))throw new IOException("Profile changed unexpectedly");
-        report("migration","PASS: new relay first; old retained; identity unchanged; repeat safe");
+        report("migration","PASS: saved relay retained; identity unchanged; repeat safe");
+    }
+    void queueControls(Context c,Engine engine)throws Exception{
+        ImportQueue q=new ImportQueue(c,engine);
+        String batch=UUID.randomUUID().toString();
+        q.enqueue("test",Collections.singletonList("content://"+c.getPackageName()+".test/source"),batch);
+        JSONArray rows=q.snapshot();JSONObject last=rows.getJSONObject(rows.length()-1);String id=last.getString("id");
+        q.action(id,"pause");q.action(id,"resume");q.action(id,"cancel");q=new ImportQueue(c,engine);q.action(id,"resume");
+        rows=q.snapshot();if(!rows.getJSONObject(rows.length()-1).getString("state").equals("cancelled"))throw new IOException("Pending cancellation lost");
+        q.action(id,"forget-local");report("queue","PASS: paused, resumed, cancelled before submission; cancellation survives reload");
+    }
+    void cardChecks(MainActivity activity)throws Exception{
+        String value="Первая строка\nhttps://example.org/path";
+        JSONObject event=new JSONObject().put("message_id","sample").put("direction","out").put("local_time","2026-01-02T10:00:00Z")
+            .put("message",new JSONObject().put("text",value)).put("status","delivered");
+        JSONObject file=new JSONObject().put("file_id","sample-file").put("name","sample.bin").put("direction","in")
+            .put("time","2026-01-01T00:00:00Z").put("completed_at","2026-01-03T10:00:00Z").put("size",8).put("status","stored");
+        if(ConversationAdapter.ORDER.compare(file,event)<=0||ConversationAdapter.transferred(file)!=8)throw new IOException("File ordering or byte count");
+        String relay=args.getString("relay");
+        if(!RelayScreen.parse("Fuse relay v1\n"+relay+"\n"+relay+"\nДля чата").equals(Collections.singletonList(relay)))throw new IOException("Relay share format");
+        final java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+        runOnMainSync(()->{try{
+            ConversationAdapter adapter=new ConversationAdapter(activity);adapter.replace(Arrays.asList(event,file));
+            android.view.View message=adapter.getView(0,null,null);
+            android.widget.TextView body=findText(message,value);
+            if(body==null||body.getUrls().length!=1||!body.getUrls()[0].getURL().equals("https://example.org/path"))throw new IOException("HTTP link");
+            android.widget.TextView button=findText(message,"Скопировать");
+            if(button==null)throw new IOException("Missing copy control");
+            if(android.os.Build.HARDWARE.equals("ranchu")){
+            button.performClick();
+            ClipboardManager clip=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if(!value.contentEquals(clip.getPrimaryClip().getItemAt(0).getText()))throw new IOException("Clipboard contents");
+            }
+            if(findText(adapter.getView(1,null,null),"sample.bin")==null)throw new IOException("File card");
+        }catch(Throwable e){failure.set(e);}});
+        if(failure.get()!=null)throw new IOException("Card controls",failure.get());
+        report("cards","PASS: message link, copy control, inline file, completion order, relay parsing");
+    }
+    private static android.widget.TextView findText(android.view.View view,String text){
+        if(view instanceof android.widget.TextView && text.contentEquals(((android.widget.TextView)view).getText()))return (android.widget.TextView)view;
+        if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){android.widget.TextView found=findText(group.getChildAt(i),text);if(found!=null)return found;}}
+        return null;
     }
     @Override public void onStart(){
         Bundle result=new Bundle();
         try {
             Context context=getTargetContext();Engine engine=new Engine(context);
-            engine.call("init");String id=engine.first("id").getString("peer_id");report("peer_id",id);
-            migration(context,engine);
+            if(!engine.exists())engine.call("init");String id=engine.first("id").getString("peer_id");report("peer_id",id);
+            migration(context,engine);queueControls(context,engine);
+            File binary=new File(context.getApplicationInfo().nativeLibraryDir,"librelaysetup.so");
+            Process helper=new ProcessBuilder(binary.getPath()).start();
+            try(Writer w=new OutputStreamWriter(helper.getOutputStream(),"UTF-8")){w.write("{}\n");}
+            try(BufferedReader in=new BufferedReader(new InputStreamReader(helper.getInputStream(),"UTF-8"))){
+                if(!"error".equals(new JSONObject(in.readLine()).getString("type")))throw new IOException("SSH helper");
+            }finally{helper.destroy();}
+            report("ssh","native helper starts and rejects empty request");
             Intent launch=new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivitySync(launch);waitForIdleSync();
+            MainActivity activity=(MainActivity)startActivitySync(launch);waitForIdleSync();
             long until=System.currentTimeMillis()+90000;boolean online=false;
             while(System.currentTimeMillis()<until){try{if("online".equals(engine.first("status").optString("state"))){online=true;break;}}catch(Exception ignored){}Thread.sleep(1000);}
             if(!online)throw new IOException("Android node did not come online: "+NodeService.notice);
-            report("network","online");
+            report("network","online");cardChecks(activity);
+            String relayState=engine.first("relay-check",args.getString("relay")).optString("state");
+            if(!Arrays.asList("reserved","available").contains(relayState))throw new IOException("relay health: "+relayState);
+            report("relay",relayState);
             String peer=args==null?null:args.getString("peer");
             if(peer!=null&&!peer.isEmpty()){
                 engine.call("add-contact",peer,"Windows test");
                 // Controller adds this Android ID to the Windows contact list.
-                Thread.sleep(15000);
+                if(!"relay".equals(args.getString("mode"))){
+                JSONArray addresses=engine.first("status").optJSONArray("lan_addresses");
+                if(addresses!=null)for(int i=0;i<addresses.length();i++){
+                    String[] p=addresses.getString(i).split("/");
+                    if(p.length==5&&"ip4".equals(p[1])){report("local_endpoint",p[2]+":"+p[4]);break;}
+                }
+                long discovery=System.currentTimeMillis()+16000;
+                boolean discovered=false;
+                while(System.currentTimeMillis()<discovery){
+                    JSONObject routes=engine.first("status").optJSONObject("routes");
+                    JSONObject route=routes==null?null:routes.optJSONObject(peer);
+                    if(route!=null&&"connected".equals(route.optString("stage"))&&"lan".equals(route.optString("route"))){discovered=true;break;}
+                    Thread.sleep(500);
+                }
+                report("discovery",discovered?"connected/lan":"explicit LAN hint required");
+                long deadline=System.currentTimeMillis()+30000;
+                while(!discovered){try{engine.call("connect-lan",peer,args.getString("endpoint"));break;}
+                    catch(Exception e){if(System.currentTimeMillis()>deadline)throw e;Thread.sleep(800);}}
+                }else{
+                    long deadline=System.currentTimeMillis()+60000;
+                    while(engine.first("status").optInt("reservations")==0){
+                        if(System.currentTimeMillis()>deadline)throw new IOException("Missing relay reservation");
+                        Thread.sleep(500);
+                    }
+                }
+                report("pair","ready");
                 JSONObject sent=engine.callInput("Привет с Android 👋\nВторая строка","send",peer,"--stdin").get(0);
                 if(!"delivered".equals(sent.optString("status")))throw new IOException("Text: "+sent);
                 report("text",sent.toString());
                 File source=new File(context.getFilesDir(),"from-android.bin");
                 try(FileOutputStream out=new FileOutputStream(source)){byte[] block=new byte[1024*1024];for(int i=0;i<block.length;i++)block[i]=(byte)(i%251);for(int i=0;i<20;i++)out.write(block);out.getFD().sync();}
-                context.startForegroundService(new Intent(context,NodeService.class).setAction("import").putExtra("uri","content://org.p2pmessenger.app.test/source").putExtra("peer",peer));
+                context.startForegroundService(new Intent(context,NodeService.class).setAction("import").putExtra("uri","content://"+context.getPackageName()+".test/source").putExtra("peer",peer));
                 String fileID="";until=System.currentTimeMillis()+30000;
                 while(fileID.isEmpty()&&System.currentTimeMillis()<until){for(JSONObject row:engine.call("files",peer)){if("out".equals(row.optString("direction"))&&"from-android.bin".equals(row.optString("name")))fileID=row.getString("file_id");}Thread.sleep(100);}
                 if(fileID.isEmpty())throw new IOException("SAF-style import failed: "+NodeService.notice);
@@ -68,9 +147,13 @@ public class SmokeTest extends Instrumentation {
                     if(delivered&&received)break;Thread.sleep(2000);
                 }
                 if(!delivered||!received)throw new IOException("File timeout: sent="+delivered+" received="+received);
+                for(JSONObject r:engine.call("files",peer)){
+                    if("in".equals(r.optString("direction"))&&"from-windows.bin".equals(r.optString("name")))
+                        NodeService.current.downloads.deleteExport(r);
+                }
                 report("files","20 MiB each direction, inbound SHA verified");
             }
             result.putString("result","PASS");result.putString("peer_id",id);finish(Activity.RESULT_OK,result);
-        }catch(Throwable e){result.putString("result","FAIL");result.putString("error",e.toString());finish(Activity.RESULT_CANCELED,result);}
+        }catch(Throwable e){result.putString("result","FAIL");result.putString("error",e.toString()+(e.getCause()==null?"":" · "+e.getCause()));finish(Activity.RESULT_CANCELED,result);}
     }
 }

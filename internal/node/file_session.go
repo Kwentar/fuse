@@ -165,6 +165,9 @@ func (n *Node) transferFile(ctx context.Context, r *FileRecord, p peer.ID, f *os
 			if q.Action != "status" {
 				return errors.New("FILE_ACK_INVALID")
 			}
+			if r.StartedAt == "" && reply.Offset == 0 {
+				r.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
 			r.Progress = reply.Offset
 			needStatus = false
 			r.Status = "sending"

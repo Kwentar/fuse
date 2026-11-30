@@ -62,6 +62,9 @@ func TestChunkedFileTransfer(t *testing.T) {
 	if r.Progress != int64(len(data)) {
 		t.Fatal(r.Progress)
 	}
+	if _, e = time.Parse(time.RFC3339Nano, r.StartedAt); e != nil {
+		t.Fatal("missing sender start", e)
+	}
 	if _, e = time.Parse(time.RFC3339Nano, r.CompletedAt); e != nil {
 		t.Fatalf("sender completion timestamp: %q", r.CompletedAt)
 	}
@@ -82,6 +85,9 @@ func TestChunkedFileTransfer(t *testing.T) {
 	}
 	if sha256.Sum256(received) != sha256.Sum256(data) || rows[0].Status != "stored" {
 		t.Fatal("file content/status mismatch")
+	}
+	if _, e = time.Parse(time.RFC3339Nano, rows[0].StartedAt); e != nil {
+		t.Fatal("missing receiver start", e)
 	}
 	if _, e = time.Parse(time.RFC3339Nano, rows[0].CompletedAt); e != nil {
 		t.Fatalf("receiver completion timestamp: %q", rows[0].CompletedAt)

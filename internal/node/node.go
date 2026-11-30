@@ -8,6 +8,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/discovery/mdns"
 	"math/rand/v2"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ type Status struct {
 	Seq              uint64                `json:"seq"`
 	Connections      int                   `json:"connections"`
 	ContactAddresses []string              `json:"contact_addresses"`
+	LANAddresses     []string              `json:"lan_addresses,omitempty"`
 	MaxConnections   int                   `json:"max_connections"`
 	MaxStreams       int                   `json:"max_streams"`
 	Config           config.Client         `json:"config"`
@@ -240,6 +242,9 @@ func (n *Node) Status() Status {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s := n.status
+	if n.Config.SmartRouting && runtime.GOOS == "android" {
+		s.LANAddresses = n.localOffer().Addresses
+	}
 	s.Transfers = n.TransferStats()
 	n.routeMu.Lock()
 	s.Routes = map[string]RouteState{}

@@ -1,4 +1,4 @@
-// relay-setup serves the Windows install dialog over anonymous stdin/stdout pipes.
+// relay-setup serves the client install dialog over anonymous stdin/stdout pipes.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 
 type request struct {
 	Host, User, Password, Key string
+	KeyPEM                    []byte
 	SSHPort, RelayPort        int
 }
 
@@ -50,7 +52,7 @@ func (d dialog) ask(kind, value string) (string, error) {
 }
 
 func main() {
-	d := dialog{json.NewDecoder(io.LimitReader(os.Stdin, 128<<10)), json.NewEncoder(os.Stdout)}
+	d := dialog{json.NewDecoder(io.LimitReader(os.Stdin, 2<<20)), json.NewEncoder(os.Stdout)}
 	var req request
 	if d.in.Decode(&req) != nil {
 		d.event("error", "Некорректные параметры установки.")
@@ -59,7 +61,11 @@ func main() {
 	exe, err := os.Executable()
 	if err == nil {
 		var address string
-		address, err = install(req, filepath.Join(filepath.Dir(exe), "relay", "bootstrap-node-linux-amd64"), d)
+		binary := filepath.Join(filepath.Dir(exe), "relay", "bootstrap-node-linux-amd64")
+		if runtime.GOOS == "android" {
+			binary = os.Getenv("FUSE_RELAY_PAYLOAD")
+		}
+		address, err = install(req, binary, d)
 		if err == nil {
 			d.event("installed", address)
 			return

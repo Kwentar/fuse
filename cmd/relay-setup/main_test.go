@@ -76,6 +76,13 @@ func TestEncryptedKeyAndCancellation(t *testing.T) {
 	if err = os.WriteFile(path, pem.EncodeToMemory(block), 0600); err != nil {
 		t.Fatal(err)
 	}
+	var inlineEvents bytes.Buffer
+	inline := dialog{json.NewDecoder(strings.NewReader(`{"value":"fixture phrase"}`)), json.NewEncoder(&inlineEvents)}
+	methods, closeKey, err := authMethods(request{KeyPEM: pem.EncodeToMemory(block)}, inline)
+	closeKey()
+	if err != nil || len(methods) != 1 || strings.Contains(inlineEvents.String(), "fixture phrase") {
+		t.Fatal("inline encrypted key authentication", err)
+	}
 	for _, answer := range []string{`{"value":"fixture phrase"}`, `{"value":null}`} {
 		var output bytes.Buffer
 		d := dialog{json.NewDecoder(strings.NewReader(answer)), json.NewEncoder(&output)}

@@ -22,6 +22,7 @@ final class Engine {
         Collections.addAll(command, args);
         ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
         pb.environment().put("HOME", profile.getParent());
+        pb.environment().put("FUSE_ANDROID_LINKS",new File(context.getFilesDir(),"lan-prefixes").getPath());
         pb.environment().put("TMPDIR", profile.getParent());
         return pb.start();
     }
@@ -54,8 +55,9 @@ final class Engine {
     void configure() throws Exception {
         File config = new File(profile, "config.json");
         JSONObject value = new JSONObject(new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8));
-        value.put("smart_routing", true);
         boolean migrate=context.getSharedPreferences("network_defaults",0).getInt("revision",0)<1;
+        if(!migrate&&value.optBoolean("smart_routing"))return;
+        value.put("smart_routing", true);
         if(migrate){
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
             try(InputStream in=context.getAssets().open("default-network.json")){byte[] block=new byte[4096];int n;while((n=in.read(block))!=-1)bytes.write(block,0,n);}
